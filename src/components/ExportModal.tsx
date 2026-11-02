@@ -1,19 +1,29 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
-  Code2,
   Copy,
+  Cpu,
   Download,
+  Eye,
   FileCode,
   FileJson,
+  Gauge,
   Globe,
+  Layers,
   Package,
   Sparkles,
   Upload,
   X,
 } from 'lucide-react';
-import { EnemyConfig, calculateThreatScore } from '../types/enemy';
 import {
+  EnemyConfig,
+  MeshDensity,
+  calculateThreatScore,
+  getEffectiveMeshDensity,
+} from '../types/enemy';
+import {
+  BLENDER_SCRIPT_TIER_INFO,
+  computeOptimizationReport,
   downloadTextFile,
   generateBlenderPythonScript,
   generateThreeJsModuleCode,
@@ -24,10 +34,14 @@ interface ExportModalProps {
   onClose: () => void;
   config: EnemyConfig;
   metrics: { totalVertices: number; totalTriangles: number; partCount: number };
-  onExportGLB: (binary: boolean) => Promise<void>;
-  onExportHTML: () => Promise<void>;
+  onSelectOptimizationTier: (tier: MeshDensity) => void;
+  onExportGLB: (binary: boolean, targetTier?: MeshDensity) => Promise<void>;
+  onExportHTML: (targetTier?: MeshDensity) => Promise<void>;
   onImportConfig: (cfg: EnemyConfig) => void;
   exportStatusMessage: string | null;
+  measuredSizesByTier?: Partial<
+    Record<MeshDensity, { glbBytes?: number; htmlBytes?: number; tris?: number; verts?: number }>
+  >;
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({
@@ -35,21 +49,39 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onClose,
   config,
   metrics,
+  onSelectOptimizationTier,
   onExportGLB,
   onExportHTML,
   onImportConfig,
   exportStatusMessage,
+  measuredSizesByTier,
 }) => {
   const [activeFormat, setActiveFormat] = useState<
-    'comparison' | 'blender_py' | 'three_ts' | 'rpg_json'
-  >('comparison');
+    'optimization' | 'comparison' | 'blender_py' | 'three_ts' | 'rpg_json'
+  >('optimization');
   const [copied, setCopied] = useState(false);
-  const [isExportingGlb, setIsExportingGlb] = useState(false);
-  const [isExportingHtml, setIsExportingHtml] = useState(false);
+  const [exportingKey, setExportingKey] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
+  const activeTier = getEffectiveMeshDensity(config);
+  const [selectedBlenderTier, setSelectedBlenderTier] = useState<MeshDensity | null>(null);
+  const effectiveBlenderTier: MeshDensity = selectedBlenderTier ?? activeTier;
+
+  const optimizationTiers = useMemo(
+    () => computeOptimizationReport(config, metrics, measuredSizesByTier),
+    [config, metrics, measuredSizesByTier]
+  );
+  const activeTierReport = useMemo(
+    () => optimizationTiers.find((t) => t.id === activeTier) ?? optimizationTiers[1],
+    [optimizationTiers, activeTier]
+  );
+
   const generatedTsCode = useMemo(() => generateThreeJsModuleCode(config), [config]);
-  const generatedBlenderPy = useMemo(() => generateBlenderPythonScript(config), [config]);
+  const generatedBlenderPy = useMemo(
+    () => generateBlenderPythonScript(config, effectiveBlenderTier),
+    [config, effectiveBlenderTier]
+  );
+  const blenderTierMeta = BLENDER_SCRIPT_TIER_INFO[effectiveBlenderTier];
   const generatedJson = useMemo(() => JSON.stringify(config, null, 2), [config]);
   const threatScore = useMemo(() => calculateThreatScore(config.stats), [config.stats]);
 
@@ -61,22 +93,33 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setTimeout(() => setCopied(false), 1800);
   };
 
-  const handleGlbTrigger = async (binary: boolean) => {
-    setIsExportingGlb(true);
+  const handleGlbTrigger = async (binary: boolean, tier?: MeshDensity) => {
+    const key = `glb_${tier ?? activeTier}_${binary ? 'bin' : 'json'}`;
+    setExportingKey(key);
     try {
-      await onExportGLB(binary);
+      await onExportGLB(binary, tier);
     } finally {
-      setIsExportingGlb(false);
+      setExportingKey(null);
     }
   };
 
-  const handleHtmlTrigger = async () => {
-    setIsExportingHtml(true);
+  const handleHtmlTrigger = async (tier?: MeshDensity) => {
+    const key = `html_${tier ?? activeTier}`;
+    setExportingKey(key);
     try {
-      await onExportHTML();
+      await onExportHTML(tier);
     } finally {
-      setIsExportingHtml(false);
+      setExportingKey(null);
     }
+  };
+
+  const handleDownloadBlenderScriptForTier = (tier: MeshDensity) => {
+    const scriptCode = generateBlenderPythonScript(config, tier);
+    downloadTextFile(
+      scriptCode,
+      `enhance_${config.id}_${tier}_blender.py`,
+      'text/x-python'
+    );
   };
 
   const handleJsonUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -102,35 +145,58 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Centro de Exportación GLB, HTML, Blender y Three.js"
+      aria-label="Menú de Optimización y Descarga GLB / HTML"
     >
-      <div className="w-full max-w-5xl rounded-xl border border-slate-800 bg-[#0e1118] text-slate-100 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+      <div className="w-full max-w-6xl rounded-xl border border-slate-700/90 bg-[#0e1118] text-slate-100 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-800/90 bg-[#111520]">
           <div>
-            <h2 className="font-display text-lg font-bold tracking-wide text-slate-100">
-              Pipeline de Exportación: .GLB Binario · Visor .HTML · Script Blender (bpy) · Three.js
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
-              {config.name} · SkinnedMesh Suavizada (Taubin Sculpt) + {metrics.partCount} huesos · 6 Clips (incl. Salto Mordida) + Fuego Volumétrico ·{' '}
-              {metrics.totalVertices.toLocaleString()} vértices · {metrics.totalTriangles.toLocaleString()} tris · Amenaza {threatScore}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-300 text-[11px] font-bold uppercase tracking-wider">
+                <Gauge className="w-3.5 h-3.5" />
+                Menú de Optimización 3D + Scripts Blender Por Calidad
+              </span>
+              <h2 className="font-display text-base sm:text-lg font-bold tracking-wide text-slate-100">
+                5 Calidades (Completo · High · Medium · Low · Minimum) — .GLB, .HTML y 5 Códigos Python (.PY) para Blender
+              </h2>
+            </div>
+            <p className="text-xs text-slate-300 mt-1 font-mono-tabular">
+              {config.name} · Nivel Activo:{' '}
+              <span className="text-amber-400 font-bold uppercase">{activeTierReport.shortLabel}</span> ·{' '}
+              <span className="text-emerald-300 font-semibold">
+                {metrics.totalTriangles.toLocaleString()} polígonos (tris)
+              </span>{' '}
+              · {metrics.totalVertices.toLocaleString()} vértices · Peso .GLB:{' '}
+              <span className="text-sky-300 font-semibold">{activeTierReport.glbMegabytes} MB</span> · Peso .HTML:{' '}
+              <span className="text-emerald-300 font-semibold">{activeTierReport.htmlMegabytes} MB</span> · Amenaza {threatScore}
             </p>
           </div>
           <button
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 rounded-lg transition-colors cursor-pointer"
-            aria-label="Cerrar ventana de exportación"
+            aria-label="Cerrar ventana de optimización y exportación"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Format Switcher Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 bg-[#131722] border-b border-slate-800/80">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 py-2.5 bg-[#131722] border-b border-slate-800/80">
           <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#0b0d12] rounded-lg border border-slate-800/80">
+            <button
+              onClick={() => setActiveFormat('optimization')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeFormat === 'optimization'
+                  ? 'bg-amber-500 text-slate-950 font-bold shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Gauge className="w-3.5 h-3.5" />
+              1. Menú de Optimización (5 Versiones: Completo → Minimum)
+            </button>
             <button
               onClick={() => setActiveFormat('comparison')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -139,7 +205,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              1. Descarga Directa (.GLB + .HTML + Blender)
+              2. Resumen formatos (.GLB / .HTML / Blender)
             </button>
             <button
               onClick={() => setActiveFormat('blender_py')}
@@ -149,7 +215,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              2. Script Blender 4.x (.PY / bpy)
+              3. Scripts Python Blender 4.x (5 Códigos por Calidad)
             </button>
             <button
               onClick={() => setActiveFormat('three_ts')}
@@ -159,7 +225,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              3. Código Three.js (.TS)
+              4. Código Three.js (.TS)
             </button>
             <button
               onClick={() => setActiveFormat('rpg_json')}
@@ -169,7 +235,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              4. Blueprint JSON + Importar
+              5. Blueprint JSON
             </button>
           </div>
 
@@ -181,7 +247,237 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto space-y-6 flex-1">
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
+          {activeFormat === 'optimization' && (
+            <div className="space-y-4">
+              {/* Top Quick Explanation Banner */}
+              <div className="rounded-xl border border-slate-700/80 bg-[#131824] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-100">
+                    <Cpu className="w-4 h-4 text-amber-400" />
+                    <span>
+                      5 Versiones de Optimización + 5 Scripts Python de Blender a Medida para «{config.name}»
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300">
+                    Cada calidad incluye su propio archivo <strong>.GLB</strong>, su visor <strong>.HTML</strong> y su propio <strong>código Python (`.PY`) para Blender</strong> diseñado específicamente para mejorar esa densidad de polígonos sin deformar el modelo.
+                  </p>
+                </div>
+
+                {/* Quick 5-Pill Selector */}
+                <div className="flex items-center gap-1 bg-[#0b0e16] p-1 rounded-lg border border-slate-700">
+                  {optimizationTiers.map((t) => {
+                    const isSelected = t.id === activeTier;
+                    return (
+                      <button
+                        key={t.id}
+                        onClick={() => {
+                          onSelectOptimizationTier(t.id);
+                          setSelectedBlenderTier(t.id);
+                        }}
+                        className={`px-2.5 py-1 text-xs font-bold rounded-md transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-amber-500 text-slate-950 shadow'
+                            : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                        }`}
+                      >
+                        {t.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 5 Optimization Cards / Table Rows */}
+              <div className="space-y-3">
+                {optimizationTiers.map((tier, idx) => {
+                  const isCurrent = tier.id === activeTier;
+                  const glbBtnKey = `glb_${tier.id}_bin`;
+                  const htmlBtnKey = `html_${tier.id}`;
+                  const isBusyGlb = exportingKey === glbBtnKey;
+                  const isBusyHtml = exportingKey === htmlBtnKey;
+                  const pyMeta = BLENDER_SCRIPT_TIER_INFO[tier.id];
+
+                  const polyBarWidth = Math.max(
+                    12,
+                    Math.min(100, Math.round((tier.triangles / optimizationTiers[0].triangles) * 100))
+                  );
+
+                  const tierAccent =
+                    tier.id === 'completo'
+                      ? 'border-rose-500/50 bg-rose-950/15'
+                      : tier.id === 'high'
+                      ? 'border-amber-500/60 bg-amber-950/15'
+                      : tier.id === 'medium'
+                      ? 'border-sky-500/50 bg-sky-950/15'
+                      : tier.id === 'low'
+                      ? 'border-emerald-500/50 bg-emerald-950/15'
+                      : 'border-violet-500/50 bg-violet-950/15';
+
+                  const badgeColor =
+                    tier.id === 'completo'
+                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                      : tier.id === 'high'
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      : tier.id === 'medium'
+                      ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                      : tier.id === 'low'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : 'bg-violet-500/20 text-violet-300 border-violet-500/40';
+
+                  return (
+                    <div
+                      key={tier.id}
+                      className={`rounded-xl border p-4 transition-all ${
+                        isCurrent
+                          ? `${tierAccent} ring-2 ring-amber-400/80 shadow-lg`
+                          : 'border-slate-800 bg-[#121622] hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-center">
+                        {/* Column 1: Tier Name, Badge & Description (4 cols) */}
+                        <div className="lg:col-span-4 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-mono-tabular font-bold text-slate-400">
+                              #{idx + 1}
+                            </span>
+                            <h3 className="text-sm sm:text-base font-bold text-white tracking-wide">
+                              {tier.shortLabel.toUpperCase()}
+                            </h3>
+                            <span
+                              className={`px-2 py-0.5 text-[11px] font-bold rounded border ${badgeColor}`}
+                            >
+                              {tier.reductionPercent === 0
+                                ? '100% Base'
+                                : `-${tier.reductionPercent}% Polígonos`}
+                            </span>
+                            <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-orange-500/20 text-orange-300 border border-orange-500/40">
+                              Blender .PY: {pyMeta.badge}
+                            </span>
+                            {isCurrent && (
+                              <span className="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-amber-500 text-slate-950">
+                                Activo en Visor
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-300 leading-relaxed">
+                            {tier.description}
+                          </p>
+                          <p className="text-[11px] text-orange-200/90 font-mono-tabular">
+                            Script Blender ({tier.id}): {pyMeta.modifiersSummary}
+                          </p>
+                        </div>
+
+                        {/* Column 2: Polygons (Triangles + Vertices) & Progress Bar (2 cols) */}
+                        <div className="lg:col-span-2 bg-[#0b0e17] rounded-lg p-3 border border-slate-800/90 space-y-1.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-slate-400 flex items-center gap-1">
+                              <Layers className="w-3.5 h-3.5 text-amber-400" />
+                              Tris:
+                            </span>
+                            <span className="font-mono-tabular font-bold text-amber-300 text-sm">
+                              {tier.triangles.toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-slate-400">Vértices:</span>
+                            <span className="font-mono-tabular font-semibold text-slate-200">
+                              {tier.vertices.toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
+                            <div
+                              className="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500 rounded-full transition-all"
+                              style={{ width: `${polyBarWidth}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Column 3: Weight in Megabytes (MB) for .GLB and .HTML (2 cols) */}
+                        <div className="lg:col-span-2 bg-[#0b0e17] rounded-lg p-3 border border-slate-800/90 space-y-1.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-slate-400">Peso .GLB:</span>
+                            <span className="font-mono-tabular font-bold text-sky-300 text-sm">
+                              {tier.glbMegabytes.toFixed(2)} MB
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-slate-400">Peso .HTML:</span>
+                            <span className="font-mono-tabular font-bold text-emerald-300 text-sm">
+                              {tier.htmlMegabytes.toFixed(2)} MB
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 font-mono-tabular pt-0.5">
+                            Texturas PBR: {tier.texSize}×{tier.texSize}px
+                          </div>
+                        </div>
+
+                        {/* Column 4: Preview & Direct Download Buttons (.GLB, .HTML & .PY Blender) (4 cols) */}
+                        <div className="lg:col-span-4 flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => {
+                              onSelectOptimizationTier(tier.id);
+                              setSelectedBlenderTier(tier.id);
+                            }}
+                            className={`inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                              isCurrent
+                                ? 'bg-slate-800/90 text-amber-300 border-amber-500/50'
+                                : 'bg-[#171e2e] hover:bg-slate-800 text-slate-200 border-slate-700'
+                            }`}
+                            title="Aplicar esta optimización en el visor 3D interactivo"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            {isCurrent ? 'Viendo 3D' : 'Ver 3D'}
+                          </button>
+
+                          <button
+                            onClick={() => handleGlbTrigger(true, tier.id)}
+                            disabled={exportingKey !== null}
+                            className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-bold bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                            title={`Descargar ${config.id}_${tier.id}.glb (${tier.glbMegabytes} MB)`}
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            {isBusyGlb ? 'Bajando...' : `.GLB (${tier.glbMegabytes}M)`}
+                          </button>
+
+                          <button
+                            onClick={() => handleHtmlTrigger(tier.id)}
+                            disabled={exportingKey !== null}
+                            className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-bold bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                            title={`Descargar visor autónomo ${config.id}_${tier.id}_viewer.html (${tier.htmlMegabytes} MB)`}
+                          >
+                            <Globe className="w-3.5 h-3.5" />
+                            {isBusyHtml ? 'Bajando...' : `.HTML (${tier.htmlMegabytes}M)`}
+                          </button>
+
+                          <button
+                            onClick={() => handleDownloadBlenderScriptForTier(tier.id)}
+                            className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-bold bg-orange-500 hover:bg-orange-400 text-slate-950 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                            title={`Descargar Script Python de Blender específico para calidad ${tier.shortLabel}: enhance_${config.id}_${tier.id}_blender.py`}
+                          >
+                            <FileCode className="w-3.5 h-3.5" />
+                            .PY Blender ({tier.shortLabel})
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              setSelectedBlenderTier(tier.id);
+                              setActiveFormat('blender_py');
+                            }}
+                            className="inline-flex items-center justify-center px-2 py-2 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-orange-300 rounded-lg border border-orange-500/30 transition-colors cursor-pointer whitespace-nowrap"
+                            title={`Ver código Python de Blender para ${tier.shortLabel}`}
+                          >
+                            Ver .PY
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {activeFormat === 'comparison' && (
             <div className="space-y-5">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
@@ -190,19 +486,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-amber-400 tracking-wide">
-                        OPCIÓN A · ARCHIVO .GLB / .GLTF
+                        OPCIÓN A · ARCHIVO .GLB / .GLTF ({activeTierReport.shortLabel.toUpperCase()})
                       </span>
                       <Package className="w-4 h-4 text-amber-400" />
                     </div>
                     <h3 className="text-sm font-bold text-slate-100">
-                      Binario .GLB con Suavizado Taubin Sculpt
+                      Binario .GLB ({activeTierReport.glbMegabytes} MB · {metrics.totalTriangles.toLocaleString()} tris)
                     </h3>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      Empaqueta la `SkinnedMesh` unificada con suavizado Taubin, {metrics.partCount} huesos, **6 animaciones esqueléticas** (`Idle`, `Walk`, `Attack`, `JumpBite`, `Hit`, `Death`), **Colores PBR + Colores de Vértice (`COLOR_0`)** y **Texturas PNG incrustadas** (Albedo, Normal Map 3D y Roughness).
+                      Empaqueta la `SkinnedMesh` unificada, {metrics.partCount} huesos, **6 animaciones esqueléticas** (`Idle`, `Walk`, `Attack`, `JumpBite`, `Hit`, `Death`), **Colores PBR + Colores de Vértice (`COLOR_0`)** y **Texturas PNG incrustadas** ({activeTierReport.texSize}×{activeTierReport.texSize}px).
                     </p>
                     <ul className="text-xs text-slate-400 space-y-1 pt-1">
                       <li>· Incluye texturas de escamas, pelaje, acero Damasco, fuego/hielo y mapas de normales.</li>
-                      <li>· Las pistas `Attack` y `JumpBite` activan la estela de corte, salto con mordida y aliento elemental.</li>
+                      <li>· Las pistas `Attack` y `JumpBite` activan la estela de corte, tiro horizontal de flechas o salto con golpeo.</li>
                       <li>· Compatible directamente con Blender, Unity, Godot, Unreal y `GLTFLoader`.</li>
                     </ul>
                   </div>
@@ -210,15 +506,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <div className="pt-4 mt-4 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => handleGlbTrigger(true)}
-                      disabled={isExportingGlb}
+                      disabled={exportingKey !== null}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
-                      {isExportingGlb ? 'Empaquetando...' : `Descargar .GLB`}
+                      {exportingKey?.startsWith('glb_')
+                        ? 'Empaquetando...'
+                        : `Descargar .GLB (${activeTierReport.glbMegabytes} MB)`}
                     </button>
                     <button
                       onClick={() => handleGlbTrigger(false)}
-                      disabled={isExportingGlb}
+                      disabled={exportingKey !== null}
                       className="inline-flex items-center justify-center gap-1 px-2.5 py-2.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <FileJson className="w-3.5 h-3.5" />
@@ -232,130 +530,189 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-emerald-400 tracking-wide">
-                        OPCIÓN B · VISOR WEB .HTML AUTÓNOMO
+                        OPCIÓN B · VISOR WEB .HTML ({activeTierReport.shortLabel.toUpperCase()})
                       </span>
                       <Globe className="w-4 h-4 text-emerald-400" />
                     </div>
                     <h3 className="text-sm font-bold text-slate-100">
-                      Archivo .HTML Todo-en-Uno (Base64 .GLB + VFX)
+                      Archivo .HTML Todo-en-Uno ({activeTierReport.htmlMegabytes} MB)
                     </h3>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      Genera un único archivo `.html` autocontenido que lleva el binario `.GLB` completo incrustado en Base64 junto con el motor de partículas de **Humo Volcánico / Chispas Arcanas** y la **Estela de Ataque**.
+                      Genera un único archivo `.html` autocontenido que lleva el binario `.GLB` ({activeTierReport.shortLabel}) incrustado en Base64 junto con el motor de partículas de **Humo Volcánico / Chispas Arcanas** y la **Estela de Ataque**.
                     </p>
                     <ul className="text-xs text-slate-400 space-y-1 pt-1">
                       <li>· Ábrelo con doble clic en cualquier navegador o incrústalo con `&lt;iframe&gt;` en tu web.</li>
-                      <li>· Incluye HUD interactivo para alternar las 6 animaciones (incl. Salto Mordida) y las partículas.</li>
-                      <li>· Texturas PBR (Albedo, Normal Map y Roughness) y materiales completos sin servidores externos.</li>
+                      <li>· Incluye HUD interactivo para alternar las 6 animaciones y las partículas.</li>
+                      <li>· Texturas PBR y materiales completos sin servidores externos.</li>
                     </ul>
                   </div>
 
                   <div className="pt-4 mt-4 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
                     <button
-                      onClick={handleHtmlTrigger}
-                      disabled={isExportingHtml}
+                      onClick={() => handleHtmlTrigger()}
+                      disabled={exportingKey !== null}
                       className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold bg-emerald-400 hover:bg-emerald-300 text-slate-950 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Globe className="w-4 h-4" />
-                      {isExportingHtml
+                      {exportingKey?.startsWith('html_')
                         ? 'Generando HTML...'
-                        : `Descargar ${config.id}_viewer.html`}
+                        : `Descargar .HTML (${activeTierReport.htmlMegabytes} MB)`}
                     </button>
                   </div>
                 </div>
 
-                {/* Pipeline 3: Blender Python (bpy) + Three.js TS */}
+                {/* Pipeline 3: Blender Python (bpy) — Dedicated Script per Quality Tier */}
                 <div className="rounded-xl border border-orange-500/40 bg-[#131722] p-4 flex flex-col justify-between">
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-orange-400 tracking-wide">
-                        OPCIÓN C · AUTOMATIZACIÓN BLENDER (.PY)
+                        OPCIÓN C · 5 SCRIPTS BLENDER (.PY POR CALIDAD)
                       </span>
                       <Sparkles className="w-4 h-4 text-orange-400" />
                     </div>
                     <h3 className="text-sm font-bold text-slate-100">
-                      Script Blender 3.6 / 4.x (`bpy`) + Subsurf & SSS
+                      Script Blender (`bpy`) para «{activeTierReport.shortLabel}»: {BLENDER_SCRIPT_TIER_INFO[activeTier].badge}
                     </h3>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      ¿Quieres llevar el `.GLB` a Blender para calidad cinematográfica? Este script `bpy` aplica automáticamente **Weld + Corrective Smooth + Subdivision Catmull-Clark** y nodos **Subsurface Scattering (SSS) + Curvatura**.
+                      {BLENDER_SCRIPT_TIER_INFO[activeTier].whySafeDescription}
                     </p>
-                    <ul className="text-xs text-slate-400 space-y-1 pt-1">
-                      <li>· Mantiene intacto el `Armature` de {metrics.partCount} huesos y las 6 acciones de animación.</li>
-                      <li>· Añade desgaste de bordes por geometría (`Pointiness`) y relieve 3D.</li>
-                    </ul>
+                    <div className="p-2.5 rounded-lg bg-[#0b0e17] border border-slate-800 text-[11px] text-orange-200 space-y-1 font-mono-tabular">
+                      <div>· Modificadores: {BLENDER_SCRIPT_TIER_INFO[activeTier].modifiersSummary}</div>
+                      <div>· Shaders: {BLENDER_SCRIPT_TIER_INFO[activeTier].shaderSummary}</div>
+                    </div>
                   </div>
 
                   <div className="pt-4 mt-4 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
                     <button
-                      onClick={() =>
-                        downloadTextFile(
-                          generatedBlenderPy,
-                          `enhance_${config.id}_blender.py`,
-                          'text/x-python'
-                        )
-                      }
+                      onClick={() => handleDownloadBlenderScriptForTier(activeTier)}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold bg-orange-500 hover:bg-orange-400 text-slate-950 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <FileCode className="w-4 h-4" />
-                      Descargar Script .PY
+                      Descargar .PY ({activeTierReport.shortLabel})
                     </button>
                     <button
-                      onClick={() => setActiveFormat('blender_py')}
+                      onClick={() => {
+                        setSelectedBlenderTier(activeTier);
+                        setActiveFormat('blender_py');
+                      }}
                       className="inline-flex items-center justify-center gap-1 px-2.5 py-2.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Ver Script
+                      Ver los 5 Scripts
                     </button>
                   </div>
                 </div>
-              </div>
-
-              {/* Quick Integration Recipe Box */}
-              <div className="rounded-xl border border-slate-800/90 bg-[#0b0d12] p-4 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-200">
-                    Flujo Dual: Suavizado Taubin en Tiempo Real + Post-Procesado Automático en Blender
-                  </span>
-                  <span className="text-xs text-slate-400 font-mono-tabular">
-                    Pivote de Suelo: Y = 0.00m · Escala: 1 unidad = 1 metro
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  1) Directamente en el navegador, el motor aplica un filtro volumétrico estilo Blender (<code className="text-amber-300">Taubin λ-μ Sculpt Smoothing</code> + soldadura de normales en costuras UV) sobre la <code className="text-emerald-300">SkinnedMesh</code> antes de exportar a <code className="text-amber-300">.glb</code> y <code className="text-emerald-300">.html</code>.{' '}
-                  2) Si abres el <code className="text-amber-300">.glb</code> en Blender y ejecutas <code className="text-orange-300">enhance_{config.id}_blender.py</code>, Blender añade modificadores <code className="text-orange-300">CORRECTIVE_SMOOTH</code>, subdivisión <code className="text-orange-300">SUBSURF</code> y shaders Cycles/EEVEE con <code className="text-orange-300">Subsurface Scattering</code>.
-                </p>
               </div>
             </div>
           )}
 
           {activeFormat === 'blender_py' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-slate-400">
-                  Script Python (<code className="text-orange-300">bpy</code>) para Blender 3.6 / 4.x — añade Corrective Smooth, Subsurf Catmull-Clark y nodos PBR con Subsurface Scattering + Pointiness:
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => handleCopy(generatedBlenderPy)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg transition-colors cursor-pointer"
-                  >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied ? 'Copiado' : 'Copiar Script bpy'}
-                  </button>
-                  <button
-                    onClick={() =>
-                      downloadTextFile(
-                        generatedBlenderPy,
-                        `enhance_${config.id}_blender.py`,
-                        'text/x-python'
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-orange-500 hover:bg-orange-400 text-slate-950 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Descargar enhance_{config.id}_blender.py
-                  </button>
+            <div className="space-y-4">
+              {/* 5 Quality Script Selector Header */}
+              <div className="rounded-xl border border-orange-500/40 bg-[#131722] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 text-xs font-bold text-orange-400 uppercase tracking-wider">
+                      <Sparkles className="w-4 h-4" />
+                      <span>5 Códigos Python (bpy) Personalizados por Calidad para Blender 3.6 / 4.x</span>
+                    </div>
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Selecciona la calidad del archivo <code className="text-amber-300">.GLB</code> que vas a importar en Blender. Cada script aplica modificadores y nodos de material calibrados para esa densidad poligonal exacta:
+                    </p>
+                  </div>
+
+                  {/* 5 Tier Buttons */}
+                  <div className="flex flex-wrap items-center gap-1.5 bg-[#090c12] p-1.5 rounded-lg border border-slate-800">
+                    {optimizationTiers.map((t) => {
+                      const isSelected = t.id === effectiveBlenderTier;
+                      return (
+                        <button
+                          key={t.id}
+                          onClick={() => setSelectedBlenderTier(t.id)}
+                          className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-orange-500 text-slate-950 shadow'
+                              : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                          }`}
+                        >
+                          {t.shortLabel} ({t.triangles.toLocaleString()} tris)
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Selected Tier Technical Breakdown */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                  <div className="rounded-lg bg-[#0b0e17] border border-slate-800 p-3">
+                    <div className="text-[11px] font-bold text-orange-300 uppercase">
+                      1. Pipeline ({effectiveBlenderTier.toUpperCase()})
+                    </div>
+                    <div className="text-xs font-semibold text-white mt-0.5">
+                      {blenderTierMeta.title}
+                    </div>
+                    <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+                      {blenderTierMeta.whySafeDescription}
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg bg-[#0b0e17] border border-slate-800 p-3">
+                    <div className="text-[11px] font-bold text-amber-300 uppercase">
+                      2. Modificadores 3D Aplicados
+                    </div>
+                    <p className="text-xs text-slate-200 font-mono-tabular mt-1 leading-relaxed">
+                      {blenderTierMeta.modifiersSummary}
+                    </p>
+                    <div className="text-[11px] text-emerald-300 mt-1.5">
+                      · Protege dientes, huesos craneales y filos de arma con Weighted Normals nítidas.
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg bg-[#0b0e17] border border-slate-800 p-3">
+                    <div className="text-[11px] font-bold text-sky-300 uppercase">
+                      3. Nodos de Shader PBR en Blender
+                    </div>
+                    <p className="text-xs text-slate-200 font-mono-tabular mt-1 leading-relaxed">
+                      {blenderTierMeta.shaderSummary}
+                    </p>
+                    <div className="text-[11px] text-slate-400 mt-1.5">
+                      · Archivo requerido: <code className="text-amber-300">{config.id}_{effectiveBlenderTier}.glb</code>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action Bar: 1st Download matching GLB, 2nd Copy/Download matching .PY */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/90">
+                  <span className="text-xs text-slate-300">
+                    Archivo script: <code className="text-orange-300 font-bold">enhance_{config.id}_{effectiveBlenderTier}_blender.py</code> → procesa <code className="text-amber-300 font-bold">{config.id}_{effectiveBlenderTier}.glb</code>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={() => handleGlbTrigger(true, effectiveBlenderTier)}
+                      disabled={exportingKey !== null}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      1º Bajar {config.id}_{effectiveBlenderTier}.glb
+                    </button>
+                    <button
+                      onClick={() => handleCopy(generatedBlenderPy)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg transition-colors cursor-pointer"
+                    >
+                      {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copied ? 'Copiado' : `Copiar Script (${effectiveBlenderTier.toUpperCase()})`}
+                    </button>
+                    <button
+                      onClick={() => handleDownloadBlenderScriptForTier(effectiveBlenderTier)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-orange-500 hover:bg-orange-400 text-slate-950 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      2º Descargar enhance_{config.id}_{effectiveBlenderTier}_blender.py
+                    </button>
+                  </div>
                 </div>
               </div>
-              <pre className="p-4 rounded-xl bg-[#080a0e] border border-slate-800 text-xs font-mono-tabular text-slate-300 overflow-x-auto max-h-[48vh] leading-relaxed select-text">
+
+              <pre className="p-4 rounded-xl bg-[#080a0e] border border-slate-800 text-xs font-mono-tabular text-slate-300 overflow-x-auto max-h-[42vh] leading-relaxed select-text">
                 {generatedBlenderPy}
               </pre>
             </div>
@@ -424,7 +781,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                         'application/json'
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-orange-400 text-slate-950 rounded-lg transition-colors cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Descargar .JSON

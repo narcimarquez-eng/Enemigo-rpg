@@ -12,6 +12,7 @@ import {
   getEffectiveMuscleDefinition,
   getEffectiveTexturePattern,
   getEffectiveWeapon,
+  getOptimizationTierSpec,
   isAnimalEnemy,
   isUndeadArchetype,
 } from '../types/enemy';
@@ -1868,10 +1869,18 @@ export function buildProceduralEnemy(
   exportableGroup.userData.isAnimal = isAnimal;
   exportableGroup.userData.effectiveWeapon = effectiveWeapon;
 
-  // Polygon Density (LOD) Multiplier — guaranteed smooth curvature even in low density
+  // 5-Level Optimization Tier (Completo | High | Medium | Low | Minimum)
   const density = getEffectiveMeshDensity(config);
-  const lodMult = density === 'low' ? 0.9 : density === 'high' ? 1.85 : 1.35;
-  const seg = (base: number, min = 12) => Math.max(min, Math.round(base * lodMult));
+  const tierSpec = getOptimizationTierSpec(density);
+  exportableGroup.userData.optimizationTier = density;
+  const lodMult = tierSpec.lodMult;
+  const minFloor = density === 'minimum' ? 6 : density === 'low' ? 7 : 8;
+  const seg = (base: number, min = 12) =>
+    Math.max(minFloor, Math.round(Math.max(min * tierSpec.minSegScale, base * lodMult)));
+
+  // Blender-style vertex sculpting & displacement is EXCLUSIVE to the Superior ('completo') model
+  // so lower polygon tiers ('low', 'minimum', 'medium', 'high') never suffer low-poly vertex distortion!
+  const isSuperiorBlenderModel = density === 'completo';
 
   const trackGeo = <T extends THREE.BufferGeometry>(
     g: T,
@@ -1881,20 +1890,30 @@ export function buildProceduralEnemy(
   ): T => {
     sculptAndShadeGeometry(
       g,
-      sculptAmp * (0.45 + muscleDef * 0.65),
+      isSuperiorBlenderModel ? sculptAmp * (0.45 + muscleDef * 0.65) : 0,
       sculptFreq,
       aoBottom,
-      furDensity * 0.0065
+      isSuperiorBlenderModel ? furDensity * 0.0065 : 0
     );
     geometriesToDispose.push(g);
     return g;
   };
   const trackFurLock = (baseR: number, length: number, curveBack = 0.09): THREE.BufferGeometry => {
+    const lockSides =
+      density === 'completo'
+        ? 8
+        : density === 'high'
+        ? 7
+        : density === 'medium'
+        ? 6
+        : density === 'low'
+        ? 4
+        : 3;
     const g = createFurLockGeometry(
       baseR,
       length * hairLength,
       curveBack,
-      density === 'low' ? 5 : 7
+      lockSides
     );
     geometriesToDispose.push(g);
     return g;
@@ -4709,8 +4728,12 @@ export function buildProceduralEnemy(
       })
     );
 
-    // 1) Blender-Sculpted Anatomical Human Skull Cranium & Maxilla
-    const skullCraniumGeo = new THREE.SphereGeometry(0.245, seg(26, 20), seg(22, 16));
+    // 1) Blender-Sculpted Anatomical Human Skull Cranium & Maxilla (Protected minimum segments so low-poly never distorts)
+    const skullCraniumGeo = new THREE.SphereGeometry(
+      0.245,
+      Math.max(18, seg(26, 20)),
+      Math.max(14, seg(22, 16))
+    );
     const sPos = skullCraniumGeo.getAttribute('position');
     for (let i = 0; i < sPos.count; i++) {
       let x = sPos.getX(i);
@@ -7606,8 +7629,7 @@ export function buildProceduralEnemy(
   let auraInstancedMesh: THREE.InstancedMesh | null = null;
   const shardData: BuiltEnemyRig['shardData'] = [];
   const rawShardCount = Math.max(0, Math.round(m.auraShardCount));
-  const shardCount =
-    density === 'low' ? Math.min(8, Math.ceil(rawShardCount * 0.5)) : rawShardCount;
+  const shardCount = Math.round(rawShardCount * tierSpec.shardMult);
 
   if (shardCount > 0) {
     const shardGeo = trackGeo(new THREE.OctahedronGeometry(0.055, 0), 0);
@@ -8660,9 +8682,9 @@ export function buildProceduralEnemy(
     out.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(mergedSkinIdx, 4));
     out.setAttribute('skinWeight', new THREE.Float32BufferAttribute(mergedSkinW, 4));
 
-    if (!skipSculptSmoothing) {
-      // Apply Blender-style Taubin (\lambda-\mu) volume-preserving sculpt smoothing
-      // and seam-welded vertex normal averaging so UV seams & anatomical junctions are seamless
+    if (!skipSculptSmoothing && isSuperiorBlenderModel) {
+      // Exclusively apply Blender-style Taubin (\lambda-\mu) sculpt smoothing on the Superior ('completo') model!
+      // Running Laplacian/Taubin vertex clustering on 'low'/'minimum'/'medium' models distorts low-poly topology.
       applyBlenderStyleSculptSmoothing(out, 2);
     }
 
@@ -8980,6 +9002,7 @@ export function buildProceduralEnemy(
   };
 
   const has3DDragonScaleRelief =
+    tierSpec.scaleReliefMult > 0 &&
     !isBeholder &&
     !isUndeadSkeleton &&
     (isDragon ||
@@ -9002,8 +9025,8 @@ export function buildProceduralEnemy(
     geometriesToDispose.push(mergedGeo);
 
     if (mat === primaryArmorMat) {
-      if (has3DDragonScaleRelief) {
-        // Apply Blender-style UV-driven Displace Modifier before spawning UV-locked 3D scale hoods
+      if (has3DDragonScaleRelief && isSuperiorBlenderModel) {
+        // Apply Blender-style UV-driven Displace Modifier ONLY on the Superior ('completo') model
         applyBlenderUVScaleDisplacement(mergedGeo, matCfg.textureRelief ?? 0.85, m.torsoBulk);
       }
       primaryMergedBodyGeo = mergedGeo;
@@ -9023,8 +9046,8 @@ export function buildProceduralEnemy(
     skinnedMeshes.push(sMesh);
   });
 
-  // 13B. PROCEDURAL 3D MULTI-STRAND HAIR & PELAGE COAT GENERATOR (Thousands of Curved 3D Hair Strands + Flowing Mane / Scalp Hair)
-  if (hairStyle !== 'none' && furDensity > 0.05 && !isBeholder) {
+  // 13B. PROCEDURAL 3D MULTI-STRAND HAIR & PELAGE COAT GENERATOR (Scaled by Optimization Tier)
+  if (hairStyle !== 'none' && furDensity > 0.05 && !isBeholder && tierSpec.hairMult > 0) {
     const hairChunks = matChunksMap.get(hairStrandMat) || [];
     const bodyGeosForHair: THREE.BufferGeometry[] = [];
     if (primaryMergedBodyGeo) bodyGeosForHair.push(primaryMergedBodyGeo);
@@ -9040,24 +9063,27 @@ export function buildProceduralEnemy(
       });
     }
 
-    const strandCoatGeo = buildSkinned3DHairCoatGeometry({
-      bodyGeos: bodyGeosForHair,
-      hairStyle,
-      furDensity,
-      hairLength,
-      lodMult,
-      torsoBulk: m.torsoBulk,
-      heightScale: m.heightScale,
-      pelvisY,
-      headBones: allHeadBones,
-      neckIdx: boneToIndex.get(neckGroup) ?? torsoIdx,
-      torsoIdx,
-      pelvisIdx,
-      tailBaseIdx,
-      tailTipIdx,
-      boneToIndex,
-      boneWorldPos,
-    });
+    const strandCoatGeo =
+      density === 'low'
+        ? null
+        : buildSkinned3DHairCoatGeometry({
+            bodyGeos: bodyGeosForHair,
+            hairStyle,
+            furDensity: furDensity * tierSpec.hairMult,
+            hairLength,
+            lodMult: tierSpec.hairMult * 1.4,
+            torsoBulk: m.torsoBulk,
+            heightScale: m.heightScale,
+            pelvisY,
+            headBones: allHeadBones,
+            neckIdx: boneToIndex.get(neckGroup) ?? torsoIdx,
+            torsoIdx,
+            pelvisIdx,
+            tailBaseIdx,
+            tailTipIdx,
+            boneToIndex,
+            boneWorldPos,
+          });
 
     if (strandCoatGeo) {
       hairChunks.push(strandCoatGeo);
@@ -9086,11 +9112,11 @@ export function buildProceduralEnemy(
     }
   }
 
-  // 13C. PROCEDURAL 3D UV-LOCKED DRAGON OSTEODERM SCALE RELIEF (Matched 1:1 with Drawn Scale Texture)
+  // 13C. PROCEDURAL 3D UV-LOCKED DRAGON OSTEODERM SCALE RELIEF (Scaled by Optimization Tier)
   if (has3DDragonScaleRelief && primaryMergedBodyGeo) {
     const dragonScaleReliefGeo = buildSkinned3DDragonScaleReliefGeometry({
       bodyGeo: primaryMergedBodyGeo,
-      lodMult,
+      lodMult: tierSpec.scaleReliefMult * 1.4,
       torsoBulk: m.torsoBulk,
       dorsalScale: m.dorsalScale,
       textureRelief: matCfg.textureRelief ?? 0.85,
@@ -9419,7 +9445,7 @@ export function buildProceduralEnemy(
   };
 
   // Bake 6 GLTF 2.0 Compliant Skeletal AnimationClips (Idle, Walk, Attack, JumpBite, Hit, Death)
-  builtRig.animations = bakeEnemyAnimationClips(builtRig);
+  builtRig.animations = bakeEnemyAnimationClips(builtRig, tierSpec.animStepMult);
   exportableGroup.animations = builtRig.animations;
   exportableGroup.userData.skeletalRig = {
     unifiedSkinnedMeshes: skinnedMeshes.length,
@@ -9469,9 +9495,10 @@ export function resetRigToBindPose(rig: BuiltEnemyRig) {
 /**
  * Bakes 6 standard THREE.AnimationClip tracks ('Idle', 'Walk', 'Attack', 'JumpBite', 'Hit', 'Death')
  * using QuaternionKeyframeTrack and VectorKeyframeTrack so GLTFExporter embeds them directly inside .GLB
- * (including the Weapon Slash Trail Arc and Elemental Breath Cone tracks!).
+ * (including the Weapon Slash Trail Arc, Elemental Breath Cone, and Arrow Projectile tracks!).
  */
-function bakeEnemyAnimationClips(rig: BuiltEnemyRig): THREE.AnimationClip[] {
+function bakeEnemyAnimationClips(rig: BuiltEnemyRig, stepMult = 1.0): THREE.AnimationClip[] {
+  const scaleSteps = (base: number) => Math.max(8, Math.round(base * stepMult));
   const specs: Array<{
     name: string;
     state: AnimationState;
@@ -9479,12 +9506,12 @@ function bakeEnemyAnimationClips(rig: BuiltEnemyRig): THREE.AnimationClip[] {
     steps: number;
     loopSeamless: boolean;
   }> = [
-    { name: 'Idle', state: 'idle', duration: 2.73, steps: 24, loopSeamless: true },
-    { name: 'Walk', state: 'walk', duration: 1.18, steps: 24, loopSeamless: true },
-    { name: 'Attack', state: 'attack', duration: 2.513, steps: 26, loopSeamless: true },
-    { name: 'JumpBite', state: 'jump_bite', duration: 1.85, steps: 28, loopSeamless: true },
-    { name: 'Hit', state: 'hit', duration: 0.75, steps: 16, loopSeamless: false },
-    { name: 'Death', state: 'death', duration: 1.5, steps: 22, loopSeamless: false },
+    { name: 'Idle', state: 'idle', duration: 2.73, steps: scaleSteps(24), loopSeamless: true },
+    { name: 'Walk', state: 'walk', duration: 1.18, steps: scaleSteps(24), loopSeamless: true },
+    { name: 'Attack', state: 'attack', duration: 2.513, steps: scaleSteps(26), loopSeamless: true },
+    { name: 'JumpBite', state: 'jump_bite', duration: 1.85, steps: scaleSteps(28), loopSeamless: true },
+    { name: 'Hit', state: 'hit', duration: 0.75, steps: scaleSteps(16), loopSeamless: false },
+    { name: 'Death', state: 'death', duration: 1.5, steps: scaleSteps(22), loopSeamless: false },
   ];
 
   const bones = rig.skeleton.bones;
@@ -9862,19 +9889,36 @@ export function updateEnemyAnimation(
   const dampLambda = 12;
 
   // Reset secondary rotation channels when not actively overridden
-  if (animState !== 'attack' && animState !== 'jump_bite') {
+  if (
+    animState !== 'attack' &&
+    animState !== 'jump_bite' &&
+    animState !== 'stun_combo' &&
+    animState !== 'elemental_shot' &&
+    animState !== 'whirlwind_spin' &&
+    animState !== 't_pose' &&
+    animState !== 'a_pose'
+  ) {
     rig.rootBone.position.x = THREE.MathUtils.damp(rig.rootBone.position.x, 0, dampLambda, delta);
     rig.rootBone.position.y = THREE.MathUtils.damp(rig.rootBone.position.y, 0, dampLambda, delta);
     rig.rootBone.position.z = THREE.MathUtils.damp(rig.rootBone.position.z, 0, dampLambda, delta);
     headGroup.rotation.z = THREE.MathUtils.damp(headGroup.rotation.z, 0, dampLambda, delta);
   }
-  if (animState !== 'walk') {
+  if (animState !== 'walk' && animState !== 'whirlwind_spin' && animState !== 't_pose' && animState !== 'a_pose') {
     pelvisGroup.rotation.y = THREE.MathUtils.damp(pelvisGroup.rotation.y, 0, dampLambda, delta);
     pelvisGroup.rotation.z = THREE.MathUtils.damp(pelvisGroup.rotation.z, 0, dampLambda, delta);
     torsoGroup.rotation.y = THREE.MathUtils.damp(torsoGroup.rotation.y, 0, dampLambda, delta);
     torsoGroup.rotation.z = THREE.MathUtils.damp(torsoGroup.rotation.z, 0, dampLambda, delta);
   }
-  if (animState !== 'hit' && animState !== 'jump_bite' && !(animState === 'attack' && isBowWeapon)) {
+  if (
+    animState !== 'hit' &&
+    animState !== 'jump_bite' &&
+    animState !== 'stun_combo' &&
+    animState !== 'elemental_shot' &&
+    animState !== 'whirlwind_spin' &&
+    animState !== 't_pose' &&
+    animState !== 'a_pose' &&
+    !(animState === 'attack' && isBowWeapon)
+  ) {
     rightArmGroup.rotation.z = THREE.MathUtils.damp(rightArmGroup.rotation.z, 0, dampLambda, delta);
     leftArmGroup.rotation.z = THREE.MathUtils.damp(leftArmGroup.rotation.z, 0, dampLambda, delta);
     rightArmGroup.rotation.y = THREE.MathUtils.damp(rightArmGroup.rotation.y, 0, dampLambda, delta);
@@ -9894,7 +9938,13 @@ export function updateEnemyAnimation(
     bowPivots.lower.rotation.x = -angle;
     bowPivots.lower.scale.y = stretchedLen / halfLen;
   };
-  if (isBowWeapon && animState !== 'attack' && animState !== 'jump_bite') {
+  if (
+    isBowWeapon &&
+    animState !== 'attack' &&
+    animState !== 'jump_bite' &&
+    animState !== 'elemental_shot' &&
+    animState !== 'whirlwind_spin'
+  ) {
     setBowstringDraw(0);
     arrowProjectileMesh.position.set(0, 0, 0.36);
     arrowProjectileMesh.scale.setScalar(1.0);
@@ -11085,6 +11135,316 @@ export function updateEnemyAnimation(
     leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -1.05, 5, delta);
     leftKneeGroup.rotation.x = THREE.MathUtils.damp(leftKneeGroup.rotation.x, 0.78, 5, delta);
     rightKneeGroup.rotation.x = THREE.MathUtils.damp(rightKneeGroup.rotation.x, 0.78, 5, delta);
+  } else if (animState === 'stun_combo') {
+    // =========================================================================================
+    // COMBO DE STUN / ATURDIMIENTO (Concussive Dash -> Stun Impact Wobble -> Ground Slam Smash)
+    // =========================================================================================
+    const u = ((t / 2.3) % 1.0 + 1.0) % 1.0;
+    if (u < 0.28) {
+      // FASE 1: Carga frontal de conmoción y golpe de aturdimiento (0.00 -> 0.28)
+      const p = u / 0.28;
+      const charge = Math.sin(p * Math.PI * 0.5);
+      _pelvisAnimOffset.z = charge * 0.38;
+      _pelvisAnimOffset.y = -0.06 * charge;
+      rig.rootBone.position.z = THREE.MathUtils.damp(rig.rootBone.position.z, charge * 0.42, 20, delta);
+      torsoGroup.rotation.x = THREE.MathUtils.damp(torsoGroup.rotation.x, 0.28 * charge, 20, delta);
+      pelvisGroup.rotation.x = THREE.MathUtils.damp(pelvisGroup.rotation.x, 0.12 * charge, 20, delta);
+
+      // Arma o garra cargada al frente para el golpe contundente
+      rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, -1.65 * charge, 22, delta);
+      rightElbowGroup.rotation.x = THREE.MathUtils.damp(rightElbowGroup.rotation.x, -0.45 * charge, 22, delta);
+      leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -0.95 * charge, 20, delta);
+      jawGroup.rotation.x = THREE.MathUtils.damp(jawGroup.rotation.x, 0.5 * charge, 20, delta);
+
+      const fScale = p > 0.6 ? Math.max(0.0001, (p - 0.6) * 2.5) : 0.0001;
+      slashTrailMesh.scale.set(fScale * 1.1, fScale, fScale);
+      slashTrailMesh.rotation.set(0.1, 0, 0);
+      breathConeMesh.scale.setScalar(0.0001);
+    } else if (u < 0.60) {
+      // FASE 2: Impacto Conmocionante & Aturdimiento con Mareo (Stun Wobble & Stars) (0.28 -> 0.60)
+      const stunU = (u - 0.28) / 0.32;
+      const wobble = Math.sin(stunU * Math.PI * 7.5);
+      const wobbleCos = Math.cos(stunU * Math.PI * 7.5);
+
+      _pelvisAnimOffset.z = 0.28;
+      _pelvisAnimOffset.y = -0.1 + Math.sin(stunU * Math.PI * 4.0) * 0.04;
+      rig.rootBone.position.z = THREE.MathUtils.damp(rig.rootBone.position.z, 0.25, 18, delta);
+
+      // Cabeza y torso se tambalean aturdidos de lado a lado
+      headGroup.rotation.y = THREE.MathUtils.damp(headGroup.rotation.y, wobble * 0.32, 24, delta);
+      headGroup.rotation.z = THREE.MathUtils.damp(headGroup.rotation.z, wobbleCos * 0.24, 24, delta);
+      headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, 0.18 + Math.abs(wobble) * 0.15, 20, delta);
+      torsoGroup.rotation.z = THREE.MathUtils.damp(torsoGroup.rotation.z, -wobble * 0.14, 20, delta);
+      jawGroup.rotation.x = THREE.MathUtils.damp(jawGroup.rotation.x, 0.35 + Math.abs(wobble) * 0.2, 20, delta);
+
+      // Rodillas temblorosas por el aturdimiento
+      leftKneeGroup.rotation.x = THREE.MathUtils.damp(leftKneeGroup.rotation.x, 0.42 + wobble * 0.15, 18, delta);
+      rightKneeGroup.rotation.x = THREE.MathUtils.damp(rightKneeGroup.rotation.x, 0.42 - wobble * 0.15, 18, delta);
+
+      rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, -0.65 + wobble * 0.2, 18, delta);
+      leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -0.65 - wobble * 0.2, 18, delta);
+
+      // Halo giratorio de mareo / estrellas sobre la cabeza
+      breathConeMesh.scale.set(0.65, 0.65, 0.25);
+      breathConeMesh.rotation.z = t * 9.0;
+      slashTrailMesh.scale.setScalar(0.0001);
+    } else if (u < 0.85) {
+      // FASE 3: Golpe de Gracia Demoledor contra el Suelo (Ground Smash) (0.60 -> 0.85)
+      const slamU = (u - 0.60) / 0.25;
+      if (slamU < 0.4) {
+        // Alzar armas y cuerpo hacia arriba
+        const lift = slamU / 0.4;
+        _pelvisAnimOffset.y = lift * 0.28;
+        _pelvisAnimOffset.z = 0.28;
+        torsoGroup.rotation.x = THREE.MathUtils.damp(torsoGroup.rotation.x, -0.32 * lift, 22, delta);
+        rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, -2.4 * lift, 24, delta);
+        leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -2.4 * lift, 24, delta);
+        headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, -0.25 * lift, 22, delta);
+        slashTrailMesh.scale.setScalar(0.0001);
+      } else {
+        // IMPACTO BRUTAL CONTRA EL SUELO
+        const smash = (slamU - 0.4) / 0.6;
+        _pelvisAnimOffset.y = -0.18;
+        _pelvisAnimOffset.z = 0.34;
+        torsoGroup.rotation.x = THREE.MathUtils.damp(torsoGroup.rotation.x, 0.44, 28, delta);
+        pelvisGroup.rotation.x = THREE.MathUtils.damp(pelvisGroup.rotation.x, 0.25, 28, delta);
+        headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, 0.35, 28, delta);
+        rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, 0.52, 30, delta);
+        leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, 0.52, 30, delta);
+        jawGroup.rotation.x = THREE.MathUtils.damp(jawGroup.rotation.x, 0.65, 24, delta);
+
+        // Onda expansiva de impacto en el suelo
+        const sM = Math.max(0.0001, (1.0 - smash) * 1.6);
+        slashTrailMesh.scale.set(1.4, sM, sM * 1.5);
+        slashTrailMesh.rotation.set(Math.PI * 0.45, 0, 0);
+      }
+      breathConeMesh.scale.setScalar(0.0001);
+    } else {
+      // FASE 4: Recuperación a la guardia (0.85 -> 1.00)
+      const rec = (u - 0.85) / 0.15;
+      const ease = 1.0 - rec;
+      _pelvisAnimOffset.y = -0.1 * ease;
+      _pelvisAnimOffset.z = 0.2 * ease;
+      rig.rootBone.position.z = THREE.MathUtils.damp(rig.rootBone.position.z, 0, 16, delta);
+      torsoGroup.rotation.x = THREE.MathUtils.damp(torsoGroup.rotation.x, 0, 16, delta);
+      pelvisGroup.rotation.x = THREE.MathUtils.damp(pelvisGroup.rotation.x, 0, 16, delta);
+      headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, 0, 16, delta);
+      headGroup.rotation.y = THREE.MathUtils.damp(headGroup.rotation.y, 0, 16, delta);
+      headGroup.rotation.z = THREE.MathUtils.damp(headGroup.rotation.z, 0, 16, delta);
+      rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, -0.25, 16, delta);
+      leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -0.25, 16, delta);
+      slashTrailMesh.scale.setScalar(0.0001);
+      breathConeMesh.scale.setScalar(0.0001);
+    }
+  } else if (animState === 'elemental_shot') {
+    // =========================================================================================
+    // DOBLE TIRO ELEMENTAL CON 5 ELEMENTOS (Fuego, Hielo, Agua/Tormenta, Tierra, Viento)
+    // Dispara 2 proyectiles/cortes elementales consecutivos ultra-rápidos dirigidos 100% al frente (+Z)
+    // =========================================================================================
+    const ELEMENT_PALETTE = [
+      { name: 'Fuego', hex: 0xff4500 },
+      { name: 'Hielo', hex: 0x38bdf8 },
+      { name: 'Agua', hex: 0x0284c7 },
+      { name: 'Tierra', hex: 0xd97706 },
+      { name: 'Viento', hex: 0x10b981 },
+    ];
+    const elemIdxA = Math.floor(t * 0.5) % 5;
+    const elemIdxB = (elemIdxA + 1) % 5;
+    const curElemA = ELEMENT_PALETTE[elemIdxA];
+    const curElemB = ELEMENT_PALETTE[elemIdxB];
+    const slashTrailMat = rig.materials.slashTrailMat;
+
+    const u = ((t / 2.1) % 1.0 + 1.0) % 1.0;
+
+    if (isBowWeapon) {
+      breathConeMesh.scale.setScalar(0.0001);
+      // Apuntar arco recto horizontal al frente a la altura de la nariz
+      rightShoulderGroup.rotation.z = THREE.MathUtils.damp(rightShoulderGroup.rotation.z, 0, 24, delta);
+      rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, -1.52, 26, delta);
+      rightArmGroup.rotation.y = THREE.MathUtils.damp(rightArmGroup.rotation.y, 0.22, 26, delta);
+      rightArmGroup.rotation.z = THREE.MathUtils.damp(rightArmGroup.rotation.z, 0, 26, delta);
+      rightElbowGroup.rotation.x = THREE.MathUtils.damp(rightElbowGroup.rotation.x, -0.0508, 26, delta);
+
+      pelvisGroup.rotation.x = THREE.MathUtils.damp(pelvisGroup.rotation.x, 0, 24, delta);
+      torsoGroup.rotation.x = THREE.MathUtils.damp(torsoGroup.rotation.x, 0, 24, delta);
+      neckGroup.rotation.x = THREE.MathUtils.damp(neckGroup.rotation.x, 0, 24, delta);
+      headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, 0, 24, delta);
+      headGroup.rotation.y = THREE.MathUtils.damp(headGroup.rotation.y, 0.22, 24, delta);
+
+      if (u < 0.46) {
+        // TIRO 1: Tensión a la nariz con Elemento A y disparo recto al frente (+Z)
+        const shot1U = u / 0.46;
+        if (shot1U < 0.45) {
+          // Tensión cuerda a la nariz
+          const draw = shot1U / 0.45;
+          setBowstringDraw(draw * 0.54);
+          leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -1.54, 24, delta);
+          leftElbowGroup.rotation.x = THREE.MathUtils.damp(leftElbowGroup.rotation.x, -0.24 - draw * 1.7, 24, delta);
+          arrowProjectileMesh.position.set(0, 0, 0.36 - draw * 0.45);
+          arrowProjectileMesh.scale.setScalar(1.05);
+          slashTrailMat.color.setHex(curElemA.hex);
+          slashTrailMesh.scale.setScalar(0.0001);
+        } else {
+          // Disparo 1 lanzado 100% horizontal al frente (+Z)
+          const fly = (shot1U - 0.45) / 0.55;
+          setBowstringDraw(0);
+          leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -1.56, 24, delta);
+          leftElbowGroup.rotation.x = THREE.MathUtils.damp(leftElbowGroup.rotation.x, -1.98, 24, delta);
+          arrowProjectileMesh.position.set(0, 0, 0.36 + fly * 12.0);
+          arrowProjectileMesh.scale.set(1.3, 1.3, 1.8);
+          slashTrailMat.color.setHex(curElemA.hex);
+          const flash = Math.max(0.0001, (1.0 - fly * 2.5) * 0.95);
+          slashTrailMesh.scale.set(0.9, flash, flash);
+        }
+      } else if (u < 0.90) {
+        // TIRO 2: Recarga instantánea del carcaj con Elemento B y disparo explosivo recto (+Z)
+        const shot2U = (u - 0.46) / 0.44;
+        if (shot2U < 0.4) {
+          // Cargar segunda flecha con salto ágil
+          const draw2 = shot2U / 0.4;
+          _pelvisAnimOffset.y = Math.sin(draw2 * Math.PI) * 0.12;
+          setBowstringDraw(draw2 * 0.58);
+          leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -1.58, 26, delta);
+          leftElbowGroup.rotation.x = THREE.MathUtils.damp(leftElbowGroup.rotation.x, -0.24 - draw2 * 1.75, 26, delta);
+          arrowProjectileMesh.position.set(0, 0, 0.36 - draw2 * 0.5);
+          arrowProjectileMesh.scale.setScalar(1.15);
+          slashTrailMat.color.setHex(curElemB.hex);
+          slashTrailMesh.scale.setScalar(0.0001);
+        } else {
+          // Disparo 2 ultra-rápido al frente (+Z)
+          const fly2 = (shot2U - 0.4) / 0.6;
+          _pelvisAnimOffset.y = 0;
+          setBowstringDraw(0);
+          leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -1.58, 26, delta);
+          leftElbowGroup.rotation.x = THREE.MathUtils.damp(leftElbowGroup.rotation.x, -2.04, 26, delta);
+          arrowProjectileMesh.position.set(0, 0, 0.36 + fly2 * 13.5);
+          arrowProjectileMesh.scale.set(1.4, 1.4, 2.0);
+          slashTrailMat.color.setHex(curElemB.hex);
+          const flash2 = Math.max(0.0001, (1.0 - fly2 * 2.2) * 1.15);
+          slashTrailMesh.scale.set(1.1, flash2, flash2);
+        }
+      } else {
+        // Recuperación
+        const rec = (u - 0.90) / 0.10;
+        setBowstringDraw(0);
+        arrowProjectileMesh.position.set(0, 0, 0.36);
+        arrowProjectileMesh.scale.setScalar(rec);
+        slashTrailMesh.scale.setScalar(0.0001);
+        rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, -0.35, 16, delta);
+        leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -0.35, 16, delta);
+      }
+    } else {
+      // GUERREROS & BESTIAS: Doble Tajo Elemental Cruzado (Slash A + Slash B en X)
+      if (u < 0.48) {
+        const s1 = u / 0.48;
+        slashTrailMat.color.setHex(curElemA.hex);
+        torsoGroup.rotation.y = THREE.MathUtils.damp(torsoGroup.rotation.y, -0.35 + s1 * 0.7, 22, delta);
+        rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, -1.6 + s1 * 2.2, 24, delta);
+        const sl1 = Math.sin(s1 * Math.PI);
+        slashTrailMesh.scale.set(1.2, sl1 * 1.3, sl1 * 1.3);
+        slashTrailMesh.rotation.set(-0.25 + s1 * 0.6, 0.1, -0.2);
+      } else if (u < 0.90) {
+        const s2 = (u - 0.48) / 0.42;
+        slashTrailMat.color.setHex(curElemB.hex);
+        torsoGroup.rotation.y = THREE.MathUtils.damp(torsoGroup.rotation.y, 0.35 - s2 * 0.7, 22, delta);
+        rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, -1.9 + s2 * 2.4, 24, delta);
+        rightArmGroup.rotation.z = THREE.MathUtils.damp(rightArmGroup.rotation.z, -0.4 + s2 * 0.8, 22, delta);
+        const sl2 = Math.sin(s2 * Math.PI);
+        slashTrailMesh.scale.set(1.3, sl2 * 1.45, sl2 * 1.45);
+        slashTrailMesh.rotation.set(0.4 - s2 * 0.8, -0.15, 0.3);
+      } else {
+        slashTrailMesh.scale.setScalar(0.0001);
+      }
+    }
+  } else if (animState === 'whirlwind_spin') {
+    // =========================================================================================
+    // TIRO GIRATORIO / ATAQUE TORBELLINO 360° (360° Whirlwind Spin Attack)
+    // Giro continuo de 360 grados barriendo toda el área alrededor con estela circular
+    // =========================================================================================
+    const u = ((t / 1.7) % 1.0 + 1.0) % 1.0;
+    const spinAngle = u * Math.PI * 2;
+
+    pelvisGroup.rotation.y = spinAngle;
+    torsoGroup.rotation.y = THREE.MathUtils.damp(torsoGroup.rotation.y, Math.sin(spinAngle * 2) * 0.15, 20, delta);
+
+    if (isBowWeapon) {
+      // ARQUERO: Salto acrobático con giro 360° en el aire disparando al frente en pleno vuelo
+      const airHeight = Math.sin(u * Math.PI) * 0.65;
+      _pelvisAnimOffset.y = airHeight;
+      rig.rootBone.position.y = THREE.MathUtils.damp(rig.rootBone.position.y, airHeight * 0.3, 22, delta);
+
+      // El arco se mantiene horizontal nivelado
+      rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, -1.52, 24, delta);
+      rightElbowGroup.rotation.x = THREE.MathUtils.damp(rightElbowGroup.rotation.x, -0.0508, 24, delta);
+      leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -1.55, 24, delta);
+      leftElbowGroup.rotation.x = THREE.MathUtils.damp(leftElbowGroup.rotation.x, -1.85, 24, delta);
+
+      // Flecha disparada en el ápice del giro recto al frente
+      if (u > 0.35 && u < 0.85) {
+        const fly = (u - 0.35) / 0.5;
+        arrowProjectileMesh.position.set(0, 0, 0.36 + fly * 12.0);
+        arrowProjectileMesh.scale.set(1.3, 1.3, 1.7);
+      } else {
+        arrowProjectileMesh.position.set(0, 0, 0.36);
+        arrowProjectileMesh.scale.setScalar(1.0);
+      }
+
+      // Estela circular de torbellino
+      const spinTrail = Math.sin(u * Math.PI);
+      slashTrailMesh.scale.set(1.4 * spinTrail, 1.4 * spinTrail, 1.4 * spinTrail);
+      slashTrailMesh.rotation.set(0, spinAngle * 2, 0);
+    } else {
+      // GUERRERO / BESTIA: Torbellino 360° con armas / zarpas extendidas
+      _pelvisAnimOffset.y = Math.sin(u * Math.PI * 2) * 0.05;
+      rightArmGroup.rotation.x = THREE.MathUtils.damp(rightArmGroup.rotation.x, -1.55, 24, delta);
+      rightArmGroup.rotation.z = THREE.MathUtils.damp(rightArmGroup.rotation.z, -0.55, 24, delta);
+      rightElbowGroup.rotation.x = THREE.MathUtils.damp(rightElbowGroup.rotation.x, -0.15, 24, delta);
+
+      leftArmGroup.rotation.x = THREE.MathUtils.damp(leftArmGroup.rotation.x, -1.55, 24, delta);
+      leftArmGroup.rotation.z = THREE.MathUtils.damp(leftArmGroup.rotation.z, 0.55, 24, delta);
+      leftElbowGroup.rotation.x = THREE.MathUtils.damp(leftElbowGroup.rotation.x, -0.15, 24, delta);
+
+      leftLegGroup.rotation.x = THREE.MathUtils.damp(leftLegGroup.rotation.x, Math.sin(spinAngle) * 0.35, 20, delta);
+      rightLegGroup.rotation.x = THREE.MathUtils.damp(rightLegGroup.rotation.x, -Math.sin(spinAngle) * 0.35, 20, delta);
+
+      // Disco continuo de corte torbellino 360°
+      slashTrailMesh.scale.set(1.65, 1.65, 1.65);
+      slashTrailMesh.rotation.set(0, spinAngle * 2.5, 0);
+    }
+    breathConeMesh.scale.setScalar(0.0001);
+  } else if (animState === 't_pose' || animState === 'a_pose') {
+    // =========================================================================================
+    // DELIVERY AAA: Clean T-Pose / A-Pose, Origin Centered at Ground Level (0,0,0)
+    // =========================================================================================
+    breathConeMesh.scale.setScalar(0.0001);
+    slashTrailMesh.scale.setScalar(0.0001);
+    _pelvisAnimOffset.set(0, 0, 0);
+    rig.rootBone.position.set(0, 0, 0);
+
+    pelvisGroup.rotation.set(0, 0, 0);
+    torsoGroup.rotation.set(0, 0, 0);
+    neckGroup.rotation.set(0, 0, 0);
+    headGroup.rotation.set(0, 0, 0);
+    jawGroup.rotation.set(0, 0, 0);
+    tailGroup.rotation.set(0, 0, 0);
+
+    const isTPose = animState === 't_pose';
+    const armAngleZ = isTPose ? Math.PI * 0.5 : Math.PI * 0.25;
+
+    leftArmGroup.rotation.set(0, 0, armAngleZ);
+    rightArmGroup.rotation.set(0, 0, -armAngleZ);
+    leftElbowGroup.rotation.set(0, 0, 0);
+    rightElbowGroup.rotation.set(0, 0, 0);
+
+    leftLegGroup.rotation.set(0, 0, isTPose ? 0 : 0.08);
+    rightLegGroup.rotation.set(0, 0, isTPose ? 0 : -0.08);
+    leftKneeGroup.rotation.set(0, 0, 0);
+    rightKneeGroup.rotation.set(0, 0, 0);
+
+    if (isBowWeapon) {
+      arrowProjectileMesh.position.set(0, 0.02, 0.18);
+      arrowProjectileMesh.scale.setScalar(1.0);
+    }
   }
 
   // Apply deterministic pelvic position (basePos + explodeVec * explodedAmount + _pelvisAnimOffset)

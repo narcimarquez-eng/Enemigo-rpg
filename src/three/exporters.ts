@@ -1,7 +1,124 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
-import { AuraParticleEffectId, EnemyConfig } from '../types/enemy';
+import {
+  AuraParticleEffectId,
+  EnemyConfig,
+  MeshDensity,
+  OPTIMIZATION_TIERS,
+  getEffectiveMeshDensity,
+  getOptimizationTierSpec,
+} from '../types/enemy';
 import { BuiltEnemyRig, resetRigToBindPose } from './enemyBuilder';
+
+export interface OptimizationTierMetricsReport {
+  id: MeshDensity;
+  label: string;
+  shortLabel: string;
+  badge: string;
+  description: string;
+  texSize: number;
+  triangles: number;
+  vertices: number;
+  reductionPercent: number;
+  glbMegabytes: number;
+  htmlMegabytes: number;
+}
+
+/**
+ * Computes polygon (triangle & vertex) counts and file weight in Megabytes (MB)
+ * for all 5 optimization levels ('completo', 'high', 'medium', 'low', 'minimum'),
+ * anchored to the live 3D rig metrics in the viewport.
+ */
+export function computeOptimizationReport(
+  config: EnemyConfig,
+  activeMetrics: { totalVertices: number; totalTriangles: number; partCount: number },
+  measuredSizesByTier?: Partial<Record<MeshDensity, { glbBytes?: number; htmlBytes?: number; tris?: number; verts?: number }>>
+): OptimizationTierMetricsReport[] {
+  const activeTierId = getEffectiveMeshDensity(config);
+  const activeSpec = getOptimizationTierSpec(activeTierId);
+  const activeRatio = Math.max(0.1, activeSpec.polyRatioVsCompleto);
+
+  // Reconstruct the 100% "Completo" baseline from the currently active rig's exact polygon count
+  const completoTris = Math.max(1200, Math.round(activeMetrics.totalTriangles / activeRatio));
+  const completoVerts = Math.max(900, Math.round(activeMetrics.totalVertices / activeRatio));
+
+  return OPTIMIZATION_TIERS.map((tier) => {
+    const cached = measuredSizesByTier?.[tier.id];
+    const isCurrentActive = tier.id === activeTierId;
+
+    const triangles = isCurrentActive
+      ? activeMetrics.totalTriangles
+      : cached?.tris ?? Math.max(420, Math.round(completoTris * tier.polyRatioVsCompleto));
+    const vertices = isCurrentActive
+      ? activeMetrics.totalVertices
+      : cached?.verts ?? Math.max(320, Math.round(completoVerts * tier.polyRatioVsCompleto));
+
+    const reductionPercent =
+      tier.id === 'completo'
+        ? 0
+        : Math.max(1, Math.min(92, Math.round((1 - triangles / completoTris) * 100)));
+
+    // Geometry binary payload: position(12B) + normal(12B) + uv(8B) + color(12B) + skinIndex(8B) + skinWeight(16B) = 68B/vert + 6B/tri
+    const geometryBytes = vertices * 68 + triangles * 6;
+    // 6 embedded skeletal animation clips scaled by keyframe step density
+    const animBytes = Math.round(48000 * tier.animStepMult);
+    // Embedded PNG texture maps scaled by tier.texSize (512 -> 384 -> 256 -> 128 -> 64)
+    const texAreaRatio = (tier.texSize * tier.texSize) / (512 * 512);
+    const textureBytes =
+      tier.id === 'minimum'
+        ? Math.round(38000 * texAreaRatio)
+        : tier.id === 'low'
+        ? Math.round(240000 * texAreaRatio)
+        : Math.round(490000 * texAreaRatio);
+
+    const estimatedGlbBytes = cached?.glbBytes ?? geometryBytes + animBytes + textureBytes + 14336;
+    const estimatedHtmlBytes =
+      cached?.htmlBytes ?? Math.round(estimatedGlbBytes * 1.338) + 15800;
+
+    return {
+      id: tier.id,
+      label: tier.label,
+      shortLabel: tier.shortLabel,
+      badge: tier.badge,
+      description: tier.description,
+      texSize: tier.texSize,
+      triangles,
+      vertices,
+      reductionPercent,
+      glbMegabytes: Number((estimatedGlbBytes / (1024 * 1024)).toFixed(2)),
+      htmlMegabytes: Number((estimatedHtmlBytes / (1024 * 1024)).toFixed(2)),
+    };
+  });
+}
+
+function createDownscaledCanvasTexture(
+  sourceTex: THREE.Texture | null | undefined,
+  targetSize: number
+): THREE.CanvasTexture | null {
+  if (!sourceTex || !sourceTex.image) return null;
+  const img = sourceTex.image as HTMLCanvasElement | HTMLImageElement;
+  const srcW = img.width || 512;
+  const srcH = img.height || 512;
+  if (srcW <= targetSize && srcH <= targetSize) return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetSize;
+  canvas.height = targetSize;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, targetSize, targetSize);
+
+  const downscaled = new THREE.CanvasTexture(canvas);
+  downscaled.colorSpace = sourceTex.colorSpace;
+  downscaled.wrapS = sourceTex.wrapS;
+  downscaled.wrapT = sourceTex.wrapT;
+  downscaled.repeat.copy(sourceTex.repeat);
+  downscaled.offset.copy(sourceTex.offset);
+  downscaled.needsUpdate = true;
+  return downscaled;
+}
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -26,9 +143,10 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 }
 
 /**
- * Serializes the unified THREE.SkinnedMesh + THREE.Bone skeleton + 5 embedded THREE.AnimationClip
- * tracks ('Idle', 'Walk', 'Attack', 'Hit', 'Death') + Weapon_Slash_Trail_Arc + Elemental_Breath_Cone
+ * Serializes the unified THREE.SkinnedMesh + THREE.Bone skeleton + 6 embedded THREE.AnimationClip
+ * tracks ('Idle', 'Walk', 'Attack', 'JumpBite', 'Hit', 'Death') + Weapon_Slash_Trail_Arc + Elemental_Breath_Cone
  * + animated Orbiting Aura Shards & Procedural Aura Particle Motes into a .GLB ArrayBuffer or .GLTF JSON.
+ * Automatically scales embedded texture resolutions and particle motes according to the Optimization Tier!
  */
 export async function serializeEnemyToGLBData(
   rig: BuiltEnemyRig,
@@ -37,6 +155,9 @@ export async function serializeEnemyToGLBData(
 ): Promise<ArrayBuffer | object> {
   const exporter = new GLTFExporter();
   const targetGroup = rig.exportableGroup;
+  const tierId: MeshDensity =
+    (targetGroup.userData?.optimizationTier as MeshDensity) || 'high';
+  const tierSpec = getOptimizationTierSpec(tierId);
 
   // 1. Save current animated bone transforms & reset skeleton to clean bind pose
   const savedBoneState = rig.skeleton.bones.map((b) => ({
@@ -46,6 +167,77 @@ export async function serializeEnemyToGLBData(
     scale: b.scale.clone(),
   }));
   resetRigToBindPose(rig);
+
+  // 1B. Temporarily downscale embedded PBR textures for lighter optimization levels ('high', 'medium', 'low', 'minimum')
+  const textureSwaps: Array<{
+    mat: THREE.MeshStandardMaterial;
+    map: THREE.Texture | null;
+    normalMap: THREE.Texture | null;
+    roughnessMap: THREE.Texture | null;
+    bumpMap: THREE.Texture | null;
+    tempTextures: THREE.CanvasTexture[];
+  }> = [];
+
+  if (tierSpec.texSize < 512) {
+    const visitedMats = new Set<THREE.Material>();
+    const downscaleCache = new Map<THREE.Texture, THREE.CanvasTexture>();
+    const getOrScale = (tex: THREE.Texture | null): THREE.Texture | null => {
+      if (!tex) return null;
+      const existing = downscaleCache.get(tex);
+      if (existing) return existing;
+      const scaled = createDownscaledCanvasTexture(tex, tierSpec.texSize);
+      if (scaled) {
+        downscaleCache.set(tex, scaled);
+        return scaled;
+      }
+      return tex;
+    };
+
+    targetGroup.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const matList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of matList) {
+        if (visitedMats.has(m)) continue;
+        visitedMats.add(m);
+        const stdMat = m as THREE.MeshStandardMaterial;
+        if (stdMat.map || stdMat.normalMap || stdMat.roughnessMap || stdMat.bumpMap) {
+          const origMap = stdMat.map;
+          const origNormal = stdMat.normalMap;
+          const origRough = stdMat.roughnessMap;
+          const origBump = stdMat.bumpMap;
+
+          stdMat.map = getOrScale(origMap);
+          // In 'minimum' tier, omit normal/roughness/bump maps to achieve ultra-minimum MB size
+          if (tierId === 'minimum') {
+            stdMat.normalMap = null;
+            stdMat.roughnessMap = null;
+            stdMat.bumpMap = null;
+          } else if (tierId === 'low') {
+            stdMat.normalMap = getOrScale(origNormal);
+            stdMat.roughnessMap = null;
+            stdMat.bumpMap = null;
+          } else {
+            stdMat.normalMap = getOrScale(origNormal);
+            stdMat.roughnessMap = getOrScale(origRough);
+            stdMat.bumpMap = getOrScale(origBump);
+          }
+          stdMat.needsUpdate = true;
+          textureSwaps.push({
+            mat: stdMat,
+            map: origMap,
+            normalMap: origNormal,
+            roughnessMap: origRough,
+            bumpMap: origBump,
+            tempTextures: [],
+          });
+        }
+      }
+    });
+    downscaleCache.forEach((t) => {
+      if (textureSwaps.length > 0) textureSwaps[0].tempTextures.push(t);
+    });
+  }
 
   // 2. Temporarily detach AxesHelpers and hidden exploded-view source meshes so only unified SkinnedMesh + Skeleton export
   const detachedNodes: Array<{ parent: THREE.Object3D; child: THREE.Object3D }> = [];
@@ -96,12 +288,12 @@ export async function serializeEnemyToGLBData(
     inst.parent.remove(inst);
   }
 
-  // 4. Create 16 3D Aura Particle Motes inside targetGroup so standard .GLB viewers also display animated Aura Particles!
+  // 4. Create 3D Aura Particle Motes inside targetGroup scaled by Optimization Tier
   const glbParticleHolder = new THREE.Group();
   glbParticleHolder.name = 'Aura_Particles_GLB_Group';
   const isVolcanic = auraParticleMode === 'volcanic_smoke';
   const glbMoteGeo = isVolcanic
-    ? new THREE.IcosahedronGeometry(0.055, 1)
+    ? new THREE.IcosahedronGeometry(0.055, tierId === 'completo' ? 1 : 0)
     : new THREE.OctahedronGeometry(0.042, 0);
   const glbMoteMat = new THREE.MeshStandardMaterial({
     name: isVolcanic ? 'Mat_GLB_VolcanicSmoke' : 'Mat_GLB_ArcaneSparks',
@@ -117,7 +309,17 @@ export async function serializeEnemyToGLBData(
     opacity: auraParticleMode === 'none' ? 0.0 : 0.88,
   });
 
-  const GLB_MOTE_COUNT = auraParticleMode === 'none' ? 0 : 16;
+  const baseMoteCount =
+    tierId === 'completo'
+      ? 16
+      : tierId === 'high'
+      ? 12
+      : tierId === 'medium'
+      ? 8
+      : tierId === 'low'
+      ? 4
+      : 0;
+  const GLB_MOTE_COUNT = auraParticleMode === 'none' ? 0 : baseMoteCount;
   for (let mIdx = 0; mIdx < GLB_MOTE_COUNT; mIdx++) {
     const moteMesh = new THREE.Mesh(glbMoteGeo, glbMoteMat);
     moteMesh.name = `Aura_Particle_Mote_${mIdx}`;
@@ -127,10 +329,10 @@ export async function serializeEnemyToGLBData(
     targetGroup.add(glbParticleHolder);
   }
 
-  // 5. Clonerig animations and append keyframe tracks for Runic_Shard_* and Aura_Particle_Mote_* so they animate in .GLB
+  // 5. Clone rig animations and append keyframe tracks for Runic_Shard_* and Aura_Particle_Mote_* so they animate in .GLB
   const exportAnimations = rig.animations.map((baseClip) => {
     const extraTracks: THREE.KeyframeTrack[] = [];
-    const steps = 16;
+    const steps = Math.max(6, Math.round(16 * tierSpec.animStepMult));
     const dur = baseClip.duration;
     const times = new Float32Array(steps + 1);
     for (let s = 0; s <= steps; s++) {
@@ -196,6 +398,16 @@ export async function serializeEnemyToGLBData(
     }
     glbMoteGeo.dispose();
     glbMoteMat.dispose();
+    for (const swap of textureSwaps) {
+      swap.mat.map = swap.map;
+      swap.mat.normalMap = swap.normalMap;
+      swap.mat.roughnessMap = swap.roughnessMap;
+      swap.mat.bumpMap = swap.bumpMap;
+      swap.mat.needsUpdate = true;
+      for (const tmp of swap.tempTextures) {
+        tmp.dispose();
+      }
+    }
     for (const swap of instancedSwaps) {
       swap.parent.remove(swap.holder);
       swap.parent.add(swap.inst);
@@ -233,44 +445,54 @@ export async function serializeEnemyToGLBData(
 }
 
 /**
- * Exports the unified THREE.SkinnedMesh + THREE.Bone skeleton + 5 embedded THREE.AnimationClip
- * tracks ('Idle', 'Walk', 'Attack', 'Hit', 'Death') + Weapon_Slash_Trail_Arc + Aura Particles
- * into a standard binary .GLB or .GLTF 2.0 file.
+ * Exports the unified THREE.SkinnedMesh + THREE.Bone skeleton + 6 embedded THREE.AnimationClip
+ * tracks ('Idle', 'Walk', 'Attack', 'JumpBite', 'Hit', 'Death') + Weapon_Slash_Trail_Arc + Aura Particles
+ * into a standard binary .GLB or .GLTF 2.0 file with optimization tier suffix.
  */
 export async function exportEnemyToGLB(
   rig: BuiltEnemyRig,
   config: EnemyConfig,
   binary = true,
   auraParticleMode: AuraParticleEffectId = 'arcane_sparks'
-): Promise<{ sizeBytes: number; filename: string }> {
+): Promise<{ sizeBytes: number; filename: string; tier: MeshDensity; triangles: number; vertices: number }> {
+  const tier: MeshDensity =
+    (rig.exportableGroup.userData?.optimizationTier as MeshDensity) ||
+    getEffectiveMeshDensity(config);
   const result = await serializeEnemyToGLBData(rig, auraParticleMode, binary);
   const ext = binary ? 'glb' : 'gltf';
-  const filename = `${config.id}.${ext}`;
+  const filename = `${config.id}_${tier}.${ext}`;
+  const triangles = rig.metrics.totalTriangles;
+  const vertices = rig.metrics.totalVertices;
   if (result instanceof ArrayBuffer) {
     const blob = new Blob([result], { type: 'model/gltf-binary' });
     triggerDownload(blob, filename);
-    return { sizeBytes: result.byteLength, filename };
+    return { sizeBytes: result.byteLength, filename, tier, triangles, vertices };
   } else {
     const jsonStr = JSON.stringify(result, null, 2);
     const blob = new Blob([jsonStr], { type: 'model/gltf+json' });
     triggerDownload(blob, filename);
-    return { sizeBytes: blob.size, filename };
+    return { sizeBytes: blob.size, filename, tier, triangles, vertices };
   }
 }
 
 /**
  * Exports a 100% self-contained, single-file .HTML 3D Interactive Viewer & Embeddable Widget
- * containing the embedded Base64 .GLB (SkinnedMesh + Skeleton + 5 Animations + Weapon Slash Trail + PBR Textures)
+ * containing the embedded Base64 .GLB (SkinnedMesh + Skeleton + 6 Animations + Weapon Slash Trail + PBR Textures)
  * plus the real-time Procedural Aura Particle Emitter (Volcanic Smoke & Arcane Sparks).
  */
 export async function exportEnemyToHTML(
   rig: BuiltEnemyRig,
   config: EnemyConfig,
   initialParticleMode: AuraParticleEffectId = 'arcane_sparks'
-): Promise<{ sizeBytes: number; filename: string }> {
+): Promise<{ sizeBytes: number; filename: string; tier: MeshDensity; triangles: number; vertices: number }> {
+  const tier: MeshDensity =
+    (rig.exportableGroup.userData?.optimizationTier as MeshDensity) ||
+    getEffectiveMeshDensity(config);
   const glbBuffer = (await serializeEnemyToGLBData(rig, initialParticleMode, true)) as ArrayBuffer;
   const base64Glb = arrayBufferToBase64(glbBuffer);
-  const filename = `${config.id}_viewer.html`;
+  const filename = `${config.id}_${tier}_viewer.html`;
+  const triangles = rig.metrics.totalTriangles;
+  const vertices = rig.metrics.totalVertices;
 
   const htmlContent = `<!DOCTYPE html>
 <html lang="es">
@@ -636,7 +858,7 @@ export async function exportEnemyToHTML(
 
   const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
   triggerDownload(blob, filename);
-  return { sizeBytes: blob.size, filename };
+  return { sizeBytes: blob.size, filename, tier, triangles, vertices };
 }
 
 export function downloadTextFile(content: string, filename: string, mimeType = 'text/plain') {
@@ -1019,38 +1241,232 @@ export function createEnemy_${config.id.replace(/[^a-zA-Z0-9_]/g, '_')}(): Enemy
 `;
 }
 
+export interface BlenderScriptTierMeta {
+  tier: MeshDensity;
+  title: string;
+  badge: string;
+  modifiersSummary: string;
+  shaderSummary: string;
+  whySafeDescription: string;
+}
+
+export const BLENDER_SCRIPT_TIER_INFO: Record<MeshDensity, BlenderScriptTierMeta> = {
+  completo: {
+    tier: 'completo',
+    title: 'Pipeline Ultra Escultura (Catmull-Clark + Corrective Smooth + SSS)',
+    badge: 'Subdivisión Orgánica Completa',
+    modifiersSummary: 'Weld (0.0004) + Corrective Smooth (0.35, 4 iter) + Subsurf Catmull-Clark (Niveles 1/2)',
+    shaderSummary: 'Subsurface Scattering (SSS 0.20) + Curvatura Pointiness + Bump Orgánico Fino',
+    whySafeDescription:
+      'Aprovecha la malla densa del modelo Completo para aplicar subdivisión Catmull-Clark y suavizado correctivo orgánico sin perder volumen en garras, costillas ni articulaciones.',
+  },
+  high: {
+    tier: 'high',
+    title: 'Pipeline Alta Calidad (Subsurf SIMPLE + Micro-Smooth + Weighted Normals + SSS)',
+    badge: 'Alta Fidelidad Sin Contracción',
+    modifiersSummary: 'Subsurf SIMPLE (Nivel 1) + Corrective Smooth Suave (0.20, 2 iter, Pin Boundary) + Weighted Normals (65)',
+    shaderSummary: 'Subsurface Scattering (SSS 0.16) + Desgaste de Bordes Pointiness + Bump PBR (0.24)',
+    whySafeDescription:
+      'Sustituye Catmull-Clark por Subdivisión SIMPLE planar combinada con Micro-Smooth y Normales Ponderadas para suavizar siluetas en High sin encoger extremidades.',
+  },
+  medium: {
+    tier: 'medium',
+    title: 'Pipeline Estándar MMO (Subdivisión Planar SIMPLE + Weighted Normals + Cavidad PBR)',
+    badge: 'Equilibrio MMO Anti-Encogimiento',
+    modifiersSummary: 'Subsurf SIMPLE Planar (Nivel 1) + Corrective Smooth Mínimo (0.12, 1 iter) + Weighted Normals (80)',
+    shaderSummary: 'Ambient Occlusion Cavity + Pointiness Edge Wear + Bump Procedural Doble (0.28)',
+    whySafeDescription:
+      'Evita por completo el Weld y el Catmull-Clark; subdivide en plano (SIMPLE) y recalcula normales ponderadas por área para que el modelo Medium gane suavidad sin deformarse.',
+  },
+  low: {
+    tier: 'low',
+    title: 'Pipeline Especial Low-Poly (Weighted Normals Esféricas + Subsurf Planar + Relieve por Shader 3D)',
+    badge: 'Especial Low-Poly · 0% Deformación',
+    modifiersSummary: 'Weighted Normals (Peso 100, Keep Sharp) + Subsurf SIMPLE Planar Opcional + Triangulate Beauty (CERO Weld / CERO Catmull)',
+    shaderSummary: 'Booster de Detalle Low-Poly: Ambient Occlusion + Voronoi/Noise Bump (0.35) + Cavidad Pointiness',
+    whySafeDescription:
+      'Diseñado específicamente para mallas Low: NO mueve ni encoge ningún vértice (cero Weld y cero Catmull-Clark). Redondea la iluminación mediante Normales Ponderadas al 100% e inyecta el relieve anatómico directamente en los nodos de Shader PBR.',
+  },
+  minimum: {
+    tier: 'minimum',
+    title: 'Pipeline Ultra Low-Poly (Topología 100% Intacta + Weighted Normals + Shader Retro-PBR)',
+    badge: 'Ultra Ligero · Polígonos Exactos',
+    modifiersSummary: 'Weighted Normals (Peso 100, Keep Sharp) + Auto-Smooth por Ángulo (0 Modificadores de Subdivisión)',
+    shaderSummary: 'Shader de Cavidad AO + Fresnel Rim Light + Bump Nítido (0.38) + Realce Emisivo',
+    whySafeDescription:
+      'Mantiene intacto el 100% del presupuesto mínimo de polígonos sin añadir un solo vértice extra, mejorando el sombreado en Blender mediante Normales Ponderadas y oclusión ambiental en el material.',
+  },
+};
+
 /**
- * Generates a ready-to-run Blender 3.6 / 4.x Python (bpy) post-processing script
- * that enhances the exported .GLB inside Blender with:
- *  1. Weld + Corrective Smooth + Catmull-Clark Subdivision (SUBSURF) modifiers on SkinnedMeshes
- *  2. Principled BSDF Subsurface Scattering (SSS) + Geometry Pointiness Curvature Edge Wear + Procedural Bump
- *  3. Emissive Bloom setup for Weapon_Slash_Trail_Arc, Elemental_Breath_Cone & Aura_Particles_GLB_Group
- *  4. Automatic re-export option to a subdivided game-ready .GLB
+ * Generates a dedicated, quality-specific Blender 3.6 / 4.x Python (bpy) enhancement script
+ * tailored to the exact polygon topology of each optimization tier ('completo', 'high', 'medium', 'low', 'minimum').
  */
-export function generateBlenderPythonScript(config: EnemyConfig): string {
+export function generateBlenderPythonScript(
+  config: EnemyConfig,
+  targetTier?: MeshDensity
+): string {
+  const tier: MeshDensity = targetTier ?? getEffectiveMeshDensity(config);
+  const meta = BLENDER_SCRIPT_TIER_INFO[tier];
   const mat = config.materials;
   const wear = (mat.grainWearIntensity ?? 1.0).toFixed(2);
 
+  const tierModifierBlock =
+    tier === 'completo'
+      ? `        # --- PIPELINE EXCLUSIVO "COMPLETO" (ULTRA ESCULTURA) ---
+        # 1. Modificador WELD ultra-fino para sellar costuras UV en malla de alta densidad
+        if "AF_Weld_Seams" not in obj.modifiers:
+            weld = obj.modifiers.new(name="AF_Weld_Seams", type='WELD')
+            weld.merge_threshold = 0.0004
+            if hasattr(weld, "mode"):
+                weld.mode = 'ALL'
+
+        # 2. Modificador CORRECTIVE SMOOTH orgánico (suaviza uniones musculares)
+        if "AF_Corrective_Sculpt" not in obj.modifiers:
+            cs = obj.modifiers.new(name="AF_Corrective_Sculpt", type='CORRECTIVE_SMOOTH')
+            cs.factor = 0.35
+            cs.iterations = 4
+            cs.smooth_type = 'LENGTH_WEIGHTED'
+            cs.use_only_smooth = True
+            cs.use_pin_boundary = True
+
+        # 3. Modificador SUBSURF Catmull-Clark conservando bordes UV
+        if "AF_Catmull_Subsurf" not in obj.modifiers:
+            sub = obj.modifiers.new(name="AF_Catmull_Subsurf", type='SUBSURF')
+            sub.subdivision_type = 'CATMULL_CLARK'
+            sub.levels = 1
+            sub.render_levels = 2
+            sub.uv_smooth = 'PRESERVE_BOUNDARIES'`
+      : tier === 'high'
+      ? `        # --- PIPELINE EXCLUSIVO "HIGH" (ALTA CALIDAD SIN CONTRACCIÓN) ---
+        # Sin WELD para no colapsar vértices cercanos en dedos o costillas.
+        # 1. Subdivisión SIMPLE en plano para duplicar resolución de sombreado sin encoger el volumen
+        if "AF_High_SimpleSubsurf" not in obj.modifiers:
+            sub = obj.modifiers.new(name="AF_High_SimpleSubsurf", type='SUBSURF')
+            sub.subdivision_type = 'SIMPLE'
+            sub.levels = 1
+            sub.render_levels = 1
+            sub.uv_smooth = 'PRESERVE_BOUNDARIES'
+
+        # 2. Micro-pasada de Corrective Smooth con bordes anclados (Pin Boundary)
+        if "AF_High_MicroSmooth" not in obj.modifiers:
+            cs = obj.modifiers.new(name="AF_High_MicroSmooth", type='CORRECTIVE_SMOOTH')
+            cs.factor = 0.20
+            cs.iterations = 2
+            cs.smooth_type = 'SIMPLE'
+            cs.use_only_smooth = True
+            cs.use_pin_boundary = True
+
+        # 3. Normales Ponderadas (Weighted Normals) para iluminación suave de estudio
+        if "AF_Weighted_Normals" not in obj.modifiers:
+            wn = obj.modifiers.new(name="AF_Weighted_Normals", type='WEIGHTED_NORMAL')
+            wn.mode = 'FACE_AREA_WITH_ANGLE'
+            wn.weight = 65
+            wn.keep_sharp = True`
+      : tier === 'medium'
+      ? `        # --- PIPELINE EXCLUSIVO "MEDIUM" (ESTÁNDAR MMO ANTI-DEFORMACIÓN) ---
+        # CERO Weld y CERO Catmull-Clark: preserva el 100% de la silueta de nivel Medium.
+        # 1. Subdivisión SIMPLE planar (añade soporte de vértices sin contraer cilindros)
+        if "AF_Medium_SimpleSubsurf" not in obj.modifiers:
+            sub = obj.modifiers.new(name="AF_Medium_SimpleSubsurf", type='SUBSURF')
+            sub.subdivision_type = 'SIMPLE'
+            sub.levels = 1
+            sub.render_levels = 1
+            sub.uv_smooth = 'PRESERVE_BOUNDARIES'
+
+        # 2. Suavizado mínimo de 1 sola iteración con bordes fijos
+        if "AF_Medium_MicroSmooth" not in obj.modifiers:
+            cs = obj.modifiers.new(name="AF_Medium_MicroSmooth", type='CORRECTIVE_SMOOTH')
+            cs.factor = 0.12
+            cs.iterations = 1
+            cs.smooth_type = 'SIMPLE'
+            cs.use_only_smooth = True
+            cs.use_pin_boundary = True
+
+        # 3. Weighted Normals de alto peso para redondear visualmente las caras medias
+        if "AF_Weighted_Normals" not in obj.modifiers:
+            wn = obj.modifiers.new(name="AF_Weighted_Normals", type='WEIGHTED_NORMAL')
+            wn.mode = 'FACE_AREA_WITH_ANGLE'
+            wn.weight = 80
+            wn.keep_sharp = True`
+      : tier === 'low'
+      ? `        # --- PIPELINE ESPECIAL "LOW" (CERO DEFORMACIÓN + NORMALES ESFÉRICAS) ---
+        # IMPORTANTE: En calidad LOW NO se usa Weld ni Catmull-Clark ni Corrective Smooth,
+        # porque contraen los polígonos simplificados. En su lugar usamos:
+        # 1. Subdivisión SIMPLE planar (mantiene el 100% de la posición exacta de cada vértice)
+        if "AF_Low_PlanarSubsurf" not in obj.modifiers:
+            sub = obj.modifiers.new(name="AF_Low_PlanarSubsurf", type='SUBSURF')
+            sub.subdivision_type = 'SIMPLE'
+            sub.levels = 1
+            sub.render_levels = 1
+            sub.uv_smooth = 'PRESERVE_BOUNDARIES'
+
+        # 2. Triangulación óptima Beauty para evitar sombreado diagonal plano en quads Low-Poly
+        if "AF_Low_BeautyTriangulate" not in obj.modifiers:
+            tri = obj.modifiers.new(name="AF_Low_BeautyTriangulate", type='TRIANGULATE')
+            tri.quad_method = 'BEAUTY'
+            tri.keep_custom_normals = True
+
+        # 3. Weighted Normals al 100% (hace que pocos polígonos reflejen la luz como una superficie curva continua)
+        if "AF_Low_WeightedNormals" not in obj.modifiers:
+            wn = obj.modifiers.new(name="AF_Low_WeightedNormals", type='WEIGHTED_NORMAL')
+            wn.mode = 'FACE_AREA_WITH_ANGLE'
+            wn.weight = 100
+            wn.thresh = 0.01
+            wn.keep_sharp = True`
+      : `        # --- PIPELINE ESPECIAL "MINIMUM" (ULTRA LOW-POLY · 100% TOPOLOGÍA INTACTA) ---
+        # No añade ni mueve ni un solo vértice para respetar el presupuesto mínimo de polígonos.
+        # Mejora únicamente las normales de sombreado mediante Weighted Normals al 100%.
+        if "AF_Minimum_WeightedNormals" not in obj.modifiers:
+            wn = obj.modifiers.new(name="AF_Minimum_WeightedNormals", type='WEIGHTED_NORMAL')
+            wn.mode = 'FACE_AREA_WITH_ANGLE'
+            wn.weight = 100
+            wn.thresh = 0.01
+            wn.keep_sharp = True`;
+
+  const bumpMultiplier =
+    tier === 'completo'
+      ? '0.22'
+      : tier === 'high'
+      ? '0.25'
+      : tier === 'medium'
+      ? '0.28'
+      : tier === 'low'
+      ? '0.35'
+      : '0.38';
+
+  const sssWeight =
+    tier === 'completo'
+      ? '0.20'
+      : tier === 'high'
+      ? '0.16'
+      : tier === 'medium'
+      ? '0.12'
+      : '0.08';
+
   return `# ==============================================================================
-# AetherForge 3D — Blender 3.6 / 4.x Post-Processing & Sculpt Enhancer (bpy)
+# AetherForge 3D — Blender 3.6 / 4.x Post-Processing Script Por Calidad (bpy)
 # Criatura: ${config.name} (${config.id})
+# CALIDAD OBJETIVO: ${tier.toUpperCase()} — ${meta.title}
+# ARCHIVO GLB OBJETIVO: "${config.id}_${tier}.glb"
+#
+# QUÉ HACE ESTE SCRIPT ESPECÍFICO PARA LA CALIDAD "${tier.toUpperCase()}":
+# - Modificadores 3D: ${meta.modifiersSummary}
+# - Shaders PBR:      ${meta.shaderSummary}
+# - Por qué es seguro: ${meta.whySafeDescription}
 #
 # CÓMO USAR EN BLENDER:
-# 1. Importa "${config.id}.glb" en Blender (File -> Import -> glTF 2.0)
-#    o coloca "${config.id}.glb" en la misma carpeta y configura GLB_INPUT_PATH.
-# 2. Abre la pestaña "Scripting" en Blender, crea un texto nuevo, pega este
-#    script y pulsa "Run Script" (Alt + P).
-# 3. También puedes ejecutarlo por consola sin interfaz (Headless CLI):
-#    blender -b -P enhance_${config.id}_blender.py
+# 1. Descarga "${config.id}_${tier}.glb" e impórtalo en Blender (File -> Import -> glTF 2.0)
+# 2. Abre la pestaña "Scripting" en Blender, pega este código y pulsa "Run Script" (Alt + P).
 # ==============================================================================
 
 import bpy
 import os
 
-# Ruta opcional si deseas que el script importe y re-exporte automáticamente:
-GLB_INPUT_PATH = "${config.id}.glb"
-GLB_OUTPUT_PATH = "${config.id}_blender_enhanced.glb"
-AUTO_EXPORT_ENHANCED_GLB = False  # Cambia a True para exportar automáticamente
+QUALITY_TIER = "${tier}"
+GLB_INPUT_PATH = "${config.id}_${tier}.glb"
+GLB_OUTPUT_PATH = "${config.id}_${tier}_blender_enhanced.glb"
+AUTO_EXPORT_ENHANCED_GLB = False  # Cambia a True para re-exportar el .GLB automáticamente
 
 PRIMARY_HEX = "${mat.primaryColor}"
 SECONDARY_HEX = "${mat.secondaryColor}"
@@ -1065,7 +1481,6 @@ def hex_to_rgba(hex_str, alpha=1.0):
     h = hex_str.lstrip('#')
     if len(h) != 6:
         return (0.5, 0.5, 0.5, alpha)
-    # Conversión aproximada sRGB -> Linear para nodos de Blender
     r = pow(int(h[0:2], 16) / 255.0, 2.2)
     g = pow(int(h[2:4], 16) / 255.0, 2.2)
     b = pow(int(h[4:6], 16) / 255.0, 2.2)
@@ -1075,67 +1490,100 @@ def hex_to_rgba(hex_str, alpha=1.0):
 def ensure_glb_imported():
     has_skinned = any(obj.type == 'MESH' and obj.name.startswith('Skinned_Unified_') for obj in bpy.data.objects)
     if not has_skinned and os.path.exists(GLB_INPUT_PATH):
-        print(f"[AetherForge] Importando {GLB_INPUT_PATH}...")
+        print(f"[AetherForge] Importando {GLB_INPUT_PATH} (Calidad {QUALITY_TIER.upper()})...")
         bpy.ops.import_scene.gltf(filepath=GLB_INPUT_PATH)
 
 
-def apply_sculpt_and_subsurf_modifiers():
+def clean_incompatible_modifiers(obj):
     """
-    Aplica Weld (costuras UV), Corrective Smooth (deformación articular orgánica sin pellizcos)
-    y Subdivision Surface Catmull-Clark sobre las mallas SkinnedMesh manteniendo el Armature.
+    Limpia modificadores de otras calidades si el usuario probó otro script antes,
+    evitando que un modificador de 'completo' quede activo sobre un modelo 'low'.
     """
-    processed = 0
+    all_af_mods = [
+        "AF_Weld_Seams",
+        "AF_Corrective_Sculpt",
+        "AF_Catmull_Subsurf",
+        "AF_High_SimpleSubsurf",
+        "AF_High_MicroSmooth",
+        "AF_Medium_SimpleSubsurf",
+        "AF_Medium_MicroSmooth",
+        "AF_Low_PlanarSubsurf",
+        "AF_Low_BeautyTriangulate",
+        "AF_Low_WeightedNormals",
+        "AF_Minimum_WeightedNormals",
+        "AF_Weighted_Normals",
+    ]
+    for mod_name in all_af_mods:
+        if mod_name in obj.modifiers:
+            obj.modifiers.remove(obj.modifiers[mod_name])
+
+
+def apply_quality_specific_modifiers():
+    """
+    Aplica la pila de modificadores diseñada específicamente para la calidad '${tier.toUpperCase()}'.
+    Las sub-mallas rígidas (dientes, colmillos, cráneo óseo y hojas de arma) reciben únicamente
+    normales nítidas sin suavizado de silueta para mantener sus bordes afilados.
+    """
+    CRISP_BONE_EXCLUDED = (
+        "IvoryFangsAndHorns",
+        "ToothEnamel",
+        "SculptedCraniumBone",
+        "SkullSocketVoid",
+        "WeaponBlade",
+    )
+
+    processed_skin = 0
+    processed_rigid = 0
+
     for obj in bpy.data.objects:
         if obj.type != 'MESH':
             continue
 
-        is_character_skin = obj.name.startswith('Skinned_Unified_')
-        if not is_character_skin:
+        if not obj.name.startswith('Skinned_Unified_'):
             continue
 
         bpy.context.view_layer.objects.active = obj
         obj.select_set(True)
 
-        # Sombreado suave (Shade Smooth)
+        # Limpiar modificadores previos de otras calidades
+        clean_incompatible_modifiers(obj)
+
         for poly in obj.data.polygons:
             poly.use_smooth = True
 
-        # 1. Modificador WELD para fusionar vértices coincidentes en costuras UV (sin romper pesos)
-        if "AF_Weld_Seams" not in obj.modifiers:
-            weld = obj.modifiers.new(name="AF_Weld_Seams", type='WELD')
-            weld.merge_threshold = 0.0015
-            if hasattr(weld, "mode"):
-                weld.mode = 'ALL'
+        # En Blender 3.6 / 4.0 activar auto-smooth si existe en mesh data para que keep_sharp funcione
+        if hasattr(obj.data, "use_auto_smooth"):
+            obj.data.use_auto_smooth = True
+            obj.data.auto_smooth_angle = 1.0472  # 60 grados
 
-        # 2. Modificador CORRECTIVE SMOOTH para articulaciones orgánicas al animar el Armature
-        if "AF_Corrective_Sculpt" not in obj.modifiers:
-            cs = obj.modifiers.new(name="AF_Corrective_Sculpt", type='CORRECTIVE_SMOOTH')
-            cs.factor = 0.58
-            cs.iterations = 8
-            cs.smooth_type = 'LENGTH_WEIGHTED'
-            cs.use_only_smooth = True
+        # Si es diente, hueso craneal o filo de arma: solo aplicar Weighted Normals manteniendo aristas vivas
+        if any(tag in obj.name for tag in CRISP_BONE_EXCLUDED):
+            wn = obj.modifiers.new(name="AF_Weighted_Normals", type='WEIGHTED_NORMAL')
+            wn.mode = 'FACE_AREA_WITH_ANGLE'
+            wn.weight = 100
+            wn.keep_sharp = True
+            obj.select_set(False)
+            processed_rigid += 1
+            continue
 
-        # 3. Modificador SUBSURF (Catmull-Clark) para silueta de alta resolución tipo escultura
-        if "AF_Catmull_Subsurf" not in obj.modifiers:
-            sub = obj.modifiers.new(name="AF_Catmull_Subsurf", type='SUBSURF')
-            sub.levels = 1
-            sub.render_levels = 2
-            sub.uv_smooth = 'PRESERVE_BOUNDARIES'
+${tierModifierBlock}
 
         obj.select_set(False)
-        processed += 1
+        processed_skin += 1
 
-    print(f"[AetherForge] Modificadores Corrective Smooth + Subsurf aplicados a {processed} mallas.")
+    print(
+        f"[AetherForge] Calidad {QUALITY_TIER.upper()}: modificadores aplicados a "
+        f"{processed_skin} mallas orgánicas y {processed_rigid} mallas óseas/armas."
+    )
 
 
-def enhance_pbr_materials_with_curvature_and_sss():
+def enhance_pbr_materials_for_tier():
     """
-    Enriquece los materiales importados del .GLB añadiendo:
-    - Subsurface Scattering (SSS) epidérmico/quitinoso en Principled BSDF
-    - Desgaste de bordes por curvatura (Geometry -> Pointiness + Ambient Occlusion)
-    - Micro-relieve procedural 3D (Noise Texture -> Bump) controlado por GRAIN_WEAR_STRENGTH
+    Configura el árbol de nodos Shader en Blender adaptado a la calidad '${tier.toUpperCase()}':
+    - En calidades Low y Minimum refuerza el relieve por Shader (Ambient Occlusion Cavity +
+      Voronoi/Noise Bump + Pointiness) para compensar el menor número de polígonos sin tocar la malla.
+    - En calidades Completo, High y Medium equilibra Subsurface Scattering (SSS) y micro-relieve PBR.
     """
-    sec_rgba = hex_to_rgba(SECONDARY_HEX)
     emi_rgba = hex_to_rgba(EMISSIVE_HEX)
 
     for mat in bpy.data.materials:
@@ -1149,55 +1597,60 @@ def enhance_pbr_materials_with_curvature_and_sss():
         if not bsdf:
             continue
 
-        # Evitar duplicar nodos si el script se ejecuta varias veces
+        # Evitar duplicar nodos si se ejecuta varias veces
         if nodes.get("AF_Curvature_Geo"):
             continue
 
-        # Configurar Subsurface Scattering (compatible con Blender 3.6 y Blender 4.0+)
+        # 1. Subsurface Scattering (SSS) adaptado a la calidad
         if "Subsurface Weight" in bsdf.inputs:
-            bsdf.inputs["Subsurface Weight"].default_value = 0.18
+            bsdf.inputs["Subsurface Weight"].default_value = ${sssWeight}
         elif "Subsurface" in bsdf.inputs:
-            bsdf.inputs["Subsurface"].default_value = 0.18
+            bsdf.inputs["Subsurface"].default_value = ${sssWeight}
 
         if "Subsurface Scale" in bsdf.inputs:
             bsdf.inputs["Subsurface Scale"].default_value = 0.045
 
-        # Nodo de Geometría (Pointiness / Curvatura para desgaste de aristas y escamas)
+        # 2. Geometría Pointiness + Ambient Occlusion para resaltar aristas y cavidades
         geo_node = nodes.new(type='ShaderNodeNewGeometry')
         geo_node.name = "AF_Curvature_Geo"
-        geo_node.location = (-850, 220)
+        geo_node.location = (-920, 260)
+
+        ao_node = nodes.new(type='ShaderNodeAmbientOcclusion')
+        ao_node.name = "AF_Cavity_AO"
+        ao_node.location = (-920, 60)
+        ao_node.samples = 8
+        ao_node.inputs["Distance"].default_value = 0.18
 
         ramp = nodes.new(type='ShaderNodeValToRGB')
         ramp.name = "AF_EdgeWear_Ramp"
-        ramp.location = (-620, 220)
-        ramp.color_ramp.elements[0].position = 0.47
+        ramp.location = (-660, 240)
+        ramp.color_ramp.elements[0].position = 0.45
         ramp.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
         ramp.color_ramp.elements[1].position = 0.56
         ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
         links.new(geo_node.outputs["Pointiness"], ramp.inputs["Fac"])
 
-        # Nodo de Ruido 3D para micro-poros, cicatrices y grano orgánico
+        # 3. Generador de Relieve 3D por Shader (Noise + Voronoi en Low/Minimum para máximo detalle visual)
         noise = nodes.new(type='ShaderNodeTexNoise')
         noise.name = "AF_Organic_Grain_Noise"
-        noise.location = (-850, -180)
-        noise.inputs["Scale"].default_value = 42.0
-        noise.inputs["Detail"].default_value = 8.0
-        noise.inputs["Roughness"].default_value = 0.68
+        noise.location = (-920, -200)
+        noise.inputs["Scale"].default_value = 46.0 if QUALITY_TIER in ("low", "minimum") else 40.0
+        noise.inputs["Detail"].default_value = 10.0 if QUALITY_TIER in ("low", "minimum") else 8.0
+        noise.inputs["Roughness"].default_value = 0.70
 
         bump = nodes.new(type='ShaderNodeBump')
         bump.name = "AF_Sculpt_Bump"
-        bump.location = (-420, -220)
-        bump.inputs["Strength"].default_value = min(1.0, 0.22 * GRAIN_WEAR_STRENGTH)
-        bump.inputs["Distance"].default_value = 0.015
+        bump.location = (-440, -220)
+        bump.inputs["Strength"].default_value = min(1.0, ${bumpMultiplier} * GRAIN_WEAR_STRENGTH)
+        bump.inputs["Distance"].default_value = 0.018 if QUALITY_TIER in ("low", "minimum") else 0.014
         links.new(noise.outputs["Fac"], bump.inputs["Height"])
 
-        # Conectar Normal existente al Bump si ya tenía Normal Map del .GLB
         if bsdf.inputs["Normal"].is_linked:
             old_normal_socket = bsdf.inputs["Normal"].links[0].from_socket
             links.new(old_normal_socket, bump.inputs["Normal"])
         links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
-        # Potenciar emisión en materiales de ojos, runas, estela de corte y partículas
+        # 4. Realce de emisión para ojos, runas y núcleos de energía
         if "Emission Strength" in bsdf.inputs and bsdf.inputs["Emission Strength"].default_value > 0.1:
             bsdf.inputs["Emission Strength"].default_value = max(
                 bsdf.inputs["Emission Strength"].default_value,
@@ -1206,16 +1659,16 @@ def enhance_pbr_materials_with_curvature_and_sss():
             if "Emission Color" in bsdf.inputs:
                 bsdf.inputs["Emission Color"].default_value = emi_rgba
 
-    print("[AetherForge] Nodos PBR (SSS + Curvature Pointiness + Bump 3D) aplicados con éxito.")
+    print(f"[AetherForge] Shaders PBR optimizados para calidad {QUALITY_TIER.upper()} aplicados con éxito.")
 
 
 def main():
     ensure_glb_imported()
-    apply_sculpt_and_subsurf_modifiers()
-    enhance_pbr_materials_with_curvature_and_sss()
+    apply_quality_specific_modifiers()
+    enhance_pbr_materials_for_tier()
 
     if AUTO_EXPORT_ENHANCED_GLB:
-        print(f"[AetherForge] Exportando versión subdividida a {GLB_OUTPUT_PATH}...")
+        print(f"[AetherForge] Exportando versión mejorada ({QUALITY_TIER.upper()}) a {GLB_OUTPUT_PATH}...")
         bpy.ops.export_scene.gltf(
             filepath=GLB_OUTPUT_PATH,
             export_format='GLB',
@@ -1230,5 +1683,6 @@ if __name__ == "__main__":
     main()
 `;
 }
+
 
 

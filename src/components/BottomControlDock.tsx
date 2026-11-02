@@ -9,6 +9,7 @@ import {
   Code2,
   Download,
   Eye,
+  Gauge,
   Grid,
   Layers,
   Maximize2,
@@ -41,6 +42,7 @@ import {
   MATERIAL_PRESETS,
   MaterialPresetId,
   MeshDensity,
+  OPTIMIZATION_TIERS,
   OffhandType,
   PartInspectionInfo,
   RACE_CATEGORY_LABELS,
@@ -90,6 +92,9 @@ interface BottomControlDockProps {
   onRandomize: () => void;
   onQuickExportGLB: () => void;
   onOpenExportModal: () => void;
+  isSimpleProceduralMode: boolean;
+  onToggleSimpleProceduralMode: () => void;
+  onOpenSimpleProceduralModal: () => void;
   inspectedPart: PartInspectionInfo | null;
 }
 
@@ -210,6 +215,9 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   onRandomize,
   onQuickExportGLB,
   onOpenExportModal,
+  isSimpleProceduralMode,
+  onToggleSimpleProceduralMode,
+  onOpenSimpleProceduralModal,
   inspectedPart,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<RaceCategory | 'all'>('all');
@@ -300,8 +308,60 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
           )}
         </div>
 
-        {/* Right: Quick Animation Switcher + Expand Height Toggle + Collapse Dock Button */}
+        {/* Right: Quick Optimization Switcher + Quick Animation Switcher + Expand Height Toggle + Collapse Dock Button */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Quick 5-Level Optimization Switcher (Completo, High, Medium, Low, Minimum) */}
+          <div className="flex items-center gap-1 bg-[#111622] border border-slate-600/90 rounded-lg p-1 shadow-xl">
+            <span className="text-[10px] font-bold text-sky-300 uppercase px-1.5 hidden xl:inline">
+              Opt:
+            </span>
+            {OPTIMIZATION_TIERS.map((tier) => {
+              const activeLod = getEffectiveMeshDensity(config);
+              return (
+                <button
+                  key={tier.id}
+                  onClick={() =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      morphology: { ...prev.morphology, meshDensity: tier.id },
+                    }))
+                  }
+                  title={`${tier.label} — ${tier.badge}`}
+                  className={`px-2 py-1 text-[11px] font-bold rounded transition-colors whitespace-nowrap cursor-pointer ${
+                    activeLod === tier.id
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'text-slate-200 hover:bg-slate-800 hover:text-sky-300'
+                  }`}
+                >
+                  {tier.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Quick Toggle & Menu for Alternative Simple Procedural Copy */}
+          <div className="flex items-center gap-1 bg-[#111622] border border-emerald-500/50 rounded-lg p-1 shadow-xl">
+            <button
+              onClick={onToggleSimpleProceduralMode}
+              className={`px-2 py-1 text-[11px] font-bold rounded transition-colors whitespace-nowrap cursor-pointer ${
+                isSimpleProceduralMode
+                  ? 'bg-emerald-400 text-slate-950'
+                  : 'text-emerald-300 hover:bg-slate-800'
+              }`}
+              title="Alternar entre el Modelo Esculpido y la Versión Alternativa Más Simple (Copia para Código Procedural)"
+            >
+              {isSimpleProceduralMode ? 'Copia Simple: ON' : 'Copia Simple: OFF'}
+            </button>
+            <button
+              onClick={onOpenSimpleProceduralModal}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded transition-colors whitespace-nowrap cursor-pointer"
+              title="Abrir Menú de Monstruos Simples y Código Procedural Optimizado"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              Menú Procedural
+            </button>
+          </div>
+
           <div className="flex items-center gap-1 bg-[#111622] border border-slate-600/90 rounded-lg p-1 shadow-xl">
             {(
               [
@@ -322,6 +382,26 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                       : isAnimalEnemy(config)
                       ? 'Salto Mordida'
                       : 'Salto + Golpeo',
+                },
+                {
+                  id: 'stun_combo',
+                  label: 'Combo Stun',
+                },
+                {
+                  id: 'elemental_shot',
+                  label: 'Doble Tiro Elemental (5E)',
+                },
+                {
+                  id: 'whirlwind_spin',
+                  label: 'Torbellino 360°',
+                },
+                {
+                  id: 't_pose',
+                  label: 'T-Pose AAA',
+                },
+                {
+                  id: 'a_pose',
+                  label: 'A-Pose AAA',
                 },
               ] as Array<{ id: AnimationState; label: string }>
             ).map((st) => (
@@ -444,6 +524,19 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               <Shield className="w-4 h-4" />
               5. Stats RPG ({threatScore})
             </button>
+
+            <button
+              onClick={onOpenSimpleProceduralModal}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isSimpleProceduralMode
+                  ? 'bg-emerald-400 text-slate-950 shadow-md'
+                  : 'bg-emerald-950/60 text-emerald-300 border border-emerald-500/50 hover:bg-emerald-900/60'
+              }`}
+              title="Abrir versión alternativa más simple de los monstruos (Copia para Código Procedural)"
+            >
+              <Code2 className="w-4 h-4" />
+              6. Monstruos Simples (Código Procedural)
+            </button>
           </div>
 
           {/* Right Action Controls */}
@@ -478,10 +571,10 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
             <button
               onClick={onQuickExportGLB}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-md"
-              title="Descargar archivo binario .GLB"
+              title="Abrir Menú de Optimización (Completo, High, Medium, Low, Minimum) y Bajar .GLB / .HTML"
             >
-              <Download className="w-4 h-4" />
-              Descargar .GLB
+              <Gauge className="w-4 h-4" />
+              Optimización y Bajar (.GLB / .HTML)
             </button>
           </div>
         </div>
@@ -620,16 +713,10 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                   </select>
                 </label>
 
-                {/* Polygon Density (LOD) Selector */}
-                <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-100 bg-[#161e2e] px-2.5 py-1.5 rounded-lg border border-slate-700">
-                  <span className="text-slate-300 mr-1">Densidad Poligonal:</span>
-                  {(
-                    [
-                      { id: 'low', label: 'Baja (Low-Poly + Texturas)' },
-                      { id: 'medium', label: 'Media' },
-                      { id: 'high', label: 'Alta' },
-                    ] as Array<{ id: MeshDensity; label: string }>
-                  ).map((lod) => {
+                {/* 5-Level Polygon Optimization Selector (Completo, High, Medium, Low, Minimum) */}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-100 bg-[#161e2e] px-2.5 py-1.5 rounded-lg border border-sky-500/40">
+                  <span className="text-sky-300 font-semibold mr-1">Optimización (5 Niveles):</span>
+                  {OPTIMIZATION_TIERS.map((lod) => {
                     const activeLod = getEffectiveMeshDensity(config);
                     return (
                       <button
@@ -640,16 +727,24 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                             morphology: { ...prev.morphology, meshDensity: lod.id },
                           }))
                         }
+                        title={`${lod.label} — ${lod.badge}`}
                         className={`px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer ${
                           activeLod === lod.id
-                            ? 'bg-sky-400 text-slate-950'
+                            ? 'bg-sky-400 text-slate-950 font-bold'
                             : 'bg-[#0d121d] text-slate-200 border border-slate-600 hover:border-slate-400'
                         }`}
                       >
-                        {lod.label}
+                        {lod.shortLabel}
                       </button>
                     );
                   })}
+                  <button
+                    onClick={onQuickExportGLB}
+                    className="ml-1 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Ver Megas y Bajar
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-1.5 text-xs font-medium text-slate-100">
@@ -1306,6 +1401,11 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                             ? 'Salto Mordida'
                             : 'Salto + Golpeo',
                       },
+                      { id: 'stun_combo', label: 'Combo Stun' },
+                      { id: 'elemental_shot', label: 'Doble Tiro Elemental' },
+                      { id: 'whirlwind_spin', label: 'Torbellino 360°' },
+                      { id: 't_pose', label: 'T-Pose AAA' },
+                      { id: 'a_pose', label: 'A-Pose AAA' },
                       { id: 'hit', label: 'Impacto' },
                       { id: 'death', label: 'Derrota' },
                     ] as Array<{ id: AnimationState; label: string }>

@@ -15,10 +15,12 @@ import {
   LightingPresetId,
   MATERIAL_PRESETS,
   MaterialPresetId,
+  MeshDensity,
   OffhandType,
   PartInspectionInfo,
   WeaponType,
   calculateThreatScore,
+  getEffectiveMeshDensity,
   isAnimalEnemy,
 } from './types/enemy';
 import {
@@ -32,8 +34,14 @@ import {
   updateEnemyMaterialsInPlace,
 } from './three/enemyBuilder';
 import { exportEnemyToGLB, exportEnemyToHTML } from './three/exporters';
+import {
+  DEFAULT_SIMPLE_PROCEDURAL_OPTIONS,
+  SimpleProceduralOptions,
+  buildSimpleProceduralEnemy,
+} from './three/simpleProceduralBuilder';
 import { BottomControlDock, DockTabId } from './components/BottomControlDock';
 import { ExportModal } from './components/ExportModal';
+import { SimpleProceduralModal } from './components/SimpleProceduralModal';
 
 const CAMERA_PRESET_TARGETS: Record<
   CameraPresetId,
@@ -122,6 +130,11 @@ export default function App() {
   const [autoRotate, setAutoRotate] = useState(false);
   const [auraParticleMode, setAuraParticleMode] = useState<AuraParticleEffectId>('arcane_sparks');
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isSimpleModalOpen, setIsSimpleModalOpen] = useState(false);
+  const [isSimpleProceduralMode, setIsSimpleProceduralMode] = useState(false);
+  const [simpleProceduralOptions, setSimpleProceduralOptions] = useState<SimpleProceduralOptions>(
+    DEFAULT_SIMPLE_PROCEDURAL_OPTIONS
+  );
   const [exportStatusMessage, setExportStatusMessage] = useState<string | null>(null);
   const [inspectedPart, setInspectedPart] = useState<PartInspectionInfo | null>(null);
   const [webglLost, setWebglLost] = useState(false);
@@ -130,6 +143,9 @@ export default function App() {
     totalTriangles: 2680,
     partCount: 12,
   });
+  const [measuredSizesByTier, setMeasuredSizesByTier] = useState<
+    Partial<Record<MeshDensity, { glbBytes?: number; htmlBytes?: number; tris?: number; verts?: number }>>
+  >({});
 
   // Refs for isolated WebGL lifecycle (Zero canvas teardown on React state updates)
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
@@ -546,7 +562,7 @@ export default function App() {
     };
   }, []);
 
-  // Structural & morphological signature: only rebuild geometry when anatomy or equipment changes
+  // Structural & morphological signature: only rebuild geometry when anatomy, equipment, or simple procedural mode changes
   const geometrySignature = JSON.stringify({
     archetype: config.archetype,
     bodyPlan: config.bodyPlan,
@@ -555,6 +571,8 @@ export default function App() {
     offhand: config.offhand,
     dorsal: config.dorsal,
     morphology: config.morphology,
+    isSimpleProceduralMode,
+    simpleProceduralOptions,
   });
 
   // Rebuild Procedural Enemy Mesh ONLY when structural/morphological signature changes
@@ -569,12 +587,20 @@ export default function App() {
       rigRef.current.dispose();
     }
 
-    const newRig = buildProceduralEnemy(
-      config,
-      textures,
-      isSoftwareGlRef.current,
-      wireframe
-    );
+    const newRig = isSimpleProceduralMode
+      ? buildSimpleProceduralEnemy(
+          config,
+          textures,
+          isSoftwareGlRef.current,
+          wireframe,
+          simpleProceduralOptions
+        )
+      : buildProceduralEnemy(
+          config,
+          textures,
+          isSoftwareGlRef.current,
+          wireframe
+        );
     newRig.rootGroup.rotation.y = prevRotationY;
     newRig.hitboxGroup.visible = showHitboxes;
     scene.add(newRig.rootGroup);
@@ -744,7 +770,7 @@ export default function App() {
           basePreset.raceCategory === 'starter_animals'
             ? 0
             : Math.floor(Math.random() * 7) * 2 + 6,
-        meshDensity: prev.morphology.meshDensity ?? 'medium',
+        meshDensity: prev.morphology.meshDensity ?? 'high',
       },
       materials: {
         preset: chosenMatKey,
@@ -756,47 +782,150 @@ export default function App() {
     }));
   }, []);
 
-  // Binary .GLB Export Handler (includes SkinnedMesh, 5 Clips, Weapon Slash Trail & Aura Motes)
+  // Reset cached byte measurements when switching enemy archetype
+  useEffect(() => {
+    setMeasuredSizesByTier({});
+  }, [config.id, config.archetype]);
+
+  // Record exact triangle & vertex counts for the active optimization tier whenever meshMetrics updates
+  useEffect(() => {
+    const activeTier = getEffectiveMeshDensity(config);
+    setMeasuredSizesByTier((prev) => ({
+      ...prev,
+      [activeTier]: {
+        ...prev[activeTier],
+        tris: meshMetrics.totalTriangles,
+        verts: meshMetrics.totalVertices,
+      },
+    }));
+  }, [config, meshMetrics.totalTriangles, meshMetrics.totalVertices]);
+
+  const handleSelectOptimizationTier = useCallback((tier: MeshDensity) => {
+    setConfig((prev) => ({
+      ...prev,
+      morphology: {
+        ...prev.morphology,
+        meshDensity: tier,
+      },
+    }));
+  }, []);
+
+  // Binary .GLB Export Handler (supports exporting current tier or building any of the 5 optimization tiers on-the-fly)
   const handleExportGLB = useCallback(
-    async (binary = true) => {
-      if (!rigRef.current) return;
+    async (binary = true, targetTier?: MeshDensity) => {
+      if (!rigRef.current || !texturesRef.current) return;
+      const activeTier = getEffectiveMeshDensity(config);
+      const tierToExport = targetTier ?? activeTier;
+      let tempRig: BuiltEnemyRig | null = null;
       try {
-        setExportStatusMessage('Empaquetando geometría, estela y partículas en .GLB...');
-        const { sizeBytes, filename } = await exportEnemyToGLB(
-          rigRef.current,
-          config,
+        setExportStatusMessage(
+          `Empaquetando versión ${tierToExport.toUpperCase()} en .GLB...`
+        );
+        const targetConfig: EnemyConfig =
+          tierToExport === activeTier
+            ? config
+            : {
+                ...config,
+                morphology: { ...config.morphology, meshDensity: tierToExport },
+              };
+        const rigForExport =
+          tierToExport === activeTier
+            ? rigRef.current
+            : (tempRig = buildProceduralEnemy(
+                targetConfig,
+                texturesRef.current,
+                false,
+                isSoftwareGlRef.current
+              ));
+
+        const { sizeBytes, filename, triangles, vertices } = await exportEnemyToGLB(
+          rigForExport,
+          targetConfig,
           binary,
           auraParticleMode
         );
-        const kb = (sizeBytes / 1024).toFixed(1);
-        setExportStatusMessage(`Exportado: ${filename} (${kb} KB)`);
-        setTimeout(() => setExportStatusMessage(null), 5000);
+        if (binary) {
+          setMeasuredSizesByTier((prev) => ({
+            ...prev,
+            [tierToExport]: {
+              ...prev[tierToExport],
+              glbBytes: sizeBytes,
+              tris: triangles,
+              verts: vertices,
+            },
+          }));
+        }
+        const mb = (sizeBytes / (1024 * 1024)).toFixed(2);
+        setExportStatusMessage(
+          `Descargado: ${filename} (${mb} MB · ${triangles.toLocaleString()} tris)`
+        );
+        setTimeout(() => setExportStatusMessage(null), 6000);
       } catch (err) {
         console.error(err);
         setExportStatusMessage('Error al exportar el archivo GLB.');
+      } finally {
+        if (tempRig) tempRig.dispose();
       }
     },
     [config, auraParticleMode]
   );
 
-  // Standalone Single-File .HTML Viewer Export Handler (Base64 .GLB + Live Particles + Attack Trail)
-  const handleExportHTML = useCallback(async () => {
-    if (!rigRef.current) return;
-    try {
-      setExportStatusMessage('Empaquetando visor autónomo .HTML con .GLB Base64 y partículas...');
-      const { sizeBytes, filename } = await exportEnemyToHTML(
-        rigRef.current,
-        config,
-        auraParticleMode
-      );
-      const kb = (sizeBytes / 1024).toFixed(1);
-      setExportStatusMessage(`Exportado: ${filename} (${kb} KB)`);
-      setTimeout(() => setExportStatusMessage(null), 5000);
-    } catch (err) {
-      console.error(err);
-      setExportStatusMessage('Error al exportar el visor HTML.');
-    }
-  }, [config, auraParticleMode]);
+  // Standalone Single-File .HTML Viewer Export Handler (supports exporting any of the 5 optimization tiers)
+  const handleExportHTML = useCallback(
+    async (targetTier?: MeshDensity) => {
+      if (!rigRef.current || !texturesRef.current) return;
+      const activeTier = getEffectiveMeshDensity(config);
+      const tierToExport = targetTier ?? activeTier;
+      let tempRig: BuiltEnemyRig | null = null;
+      try {
+        setExportStatusMessage(
+          `Empaquetando visor .HTML (${tierToExport.toUpperCase()})...`
+        );
+        const targetConfig: EnemyConfig =
+          tierToExport === activeTier
+            ? config
+            : {
+                ...config,
+                morphology: { ...config.morphology, meshDensity: tierToExport },
+              };
+        const rigForExport =
+          tierToExport === activeTier
+            ? rigRef.current
+            : (tempRig = buildProceduralEnemy(
+                targetConfig,
+                texturesRef.current,
+                false,
+                isSoftwareGlRef.current
+              ));
+
+        const { sizeBytes, filename, triangles, vertices } = await exportEnemyToHTML(
+          rigForExport,
+          targetConfig,
+          auraParticleMode
+        );
+        setMeasuredSizesByTier((prev) => ({
+          ...prev,
+          [tierToExport]: {
+            ...prev[tierToExport],
+            htmlBytes: sizeBytes,
+            tris: triangles,
+            verts: vertices,
+          },
+        }));
+        const mb = (sizeBytes / (1024 * 1024)).toFixed(2);
+        setExportStatusMessage(
+          `Descargado: ${filename} (${mb} MB · ${triangles.toLocaleString()} tris)`
+        );
+        setTimeout(() => setExportStatusMessage(null), 6000);
+      } catch (err) {
+        console.error(err);
+        setExportStatusMessage('Error al exportar el visor HTML.');
+      } finally {
+        if (tempRig) tempRig.dispose();
+      }
+    },
+    [config, auraParticleMode]
+  );
 
   const threatScore = calculateThreatScore(config.stats);
 
@@ -862,13 +991,36 @@ export default function App() {
           >
             Cinemática
           </button>
+          <button
+            onClick={() => {
+              setIsSimpleProceduralMode(true);
+              setIsSimpleModalOpen(true);
+            }}
+            className={`hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer font-bold ${
+              isSimpleProceduralMode
+                ? 'text-emerald-400 underline underline-offset-4'
+                : 'text-emerald-300/90'
+            }`}
+          >
+            Monstruos Simples (Código Procedural)
+          </button>
         </nav>
 
-        {/* Zone 3: 1 Primary Action */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Primary Actions */}
+        <div className="flex items-center gap-2.5 shrink-0">
           {window.parent !== window && (
             <button
-              onClick={() => window.parent.postMessage({ tipo: 'enemigo-disenado', config }, window.location.origin)}
+              onClick={() =>
+                window.parent.postMessage(
+                  {
+                    tipo: 'enemigo-disenado',
+                    config,
+                    modoProceduralSimple: isSimpleProceduralMode,
+                    simpleProceduralOptions,
+                  },
+                  window.location.origin
+                )
+              }
               className="px-3 sm:px-4 py-2 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               title="Enviar este enemigo al mundo que estás creando"
             >
@@ -876,10 +1028,20 @@ export default function App() {
             </button>
           )}
           <button
+            onClick={() => {
+              setIsSimpleProceduralMode(true);
+              setIsSimpleModalOpen(true);
+            }}
+            className="px-3 sm:px-3.5 py-2 text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Abrir el nuevo menú de Monstruos Simples (Copia para Código Procedural)"
+          >
+            Monstruos Simples (Procedural)
+          </button>
+          <button
             onClick={() => setIsExportModalOpen(true)}
             className="px-3 sm:px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Exportar (.GLB / .HTML / Three.js)
+            Optimización y Bajar (.GLB / .HTML)
           </button>
         </div>
       </header>
@@ -899,11 +1061,17 @@ export default function App() {
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 font-mono-tabular pointer-events-none">
           <span>{config.title}</span>
           <span aria-hidden="true">·</span>
-          <span className="text-emerald-300 font-semibold">SkinnedMesh ({meshMetrics.partCount} huesos)</span>
+          <span className="text-sky-300 font-semibold uppercase">
+            {isSimpleProceduralMode
+              ? `Copia Simple (${simpleProceduralOptions.tier})`
+              : `Opt: ${getEffectiveMeshDensity(config)}`}
+          </span>
           <span aria-hidden="true">·</span>
-          <span>6 Clips GLB</span>
+          <span className="text-emerald-300 font-semibold">
+            {meshMetrics.totalTriangles.toLocaleString()} polígonos (tris)
+          </span>
           <span aria-hidden="true">·</span>
-          <span>{meshMetrics.totalTriangles.toLocaleString()} tris</span>
+          <span>{meshMetrics.totalVertices.toLocaleString()} vértices</span>
           <span aria-hidden="true">·</span>
           <span>Amenaza {threatScore}</span>
           {exportStatusMessage && (
@@ -963,20 +1131,72 @@ export default function App() {
         auraParticleMode={auraParticleMode}
         onAuraParticleModeChange={setAuraParticleMode}
         onRandomize={handleRandomize}
-        onQuickExportGLB={() => handleExportGLB(true)}
+        onQuickExportGLB={() => setIsExportModalOpen(true)}
         onOpenExportModal={() => setIsExportModalOpen(true)}
+        isSimpleProceduralMode={isSimpleProceduralMode}
+        onToggleSimpleProceduralMode={() => setIsSimpleProceduralMode((prev) => !prev)}
+        onOpenSimpleProceduralModal={() => {
+          setIsSimpleProceduralMode(true);
+          setIsSimpleModalOpen(true);
+        }}
         inspectedPart={inspectedPart}
       />
 
-      {/* 5. Export & Integration Pipeline Modal (.GLB + .HTML + Three.js TS + JSON) */}
+      {/* 5. Optimization & Export Pipeline Modal (Completo, High, Medium, Low, Minimum -> .GLB + .HTML + Blender + TS + JSON) */}
       <ExportModal
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
         config={config}
         metrics={meshMetrics}
+        onSelectOptimizationTier={handleSelectOptimizationTier}
         onExportGLB={handleExportGLB}
         onExportHTML={handleExportHTML}
         onImportConfig={(imported) => setConfig(imported)}
+        exportStatusMessage={exportStatusMessage}
+        measuredSizesByTier={measuredSizesByTier}
+      />
+
+      {/* 6. New Menu: Alternative Simple Monsters for Fast Procedural Enemy Creation */}
+      <SimpleProceduralModal
+        isOpen={isSimpleModalOpen}
+        onClose={() => setIsSimpleModalOpen(false)}
+        config={config}
+        onSelectArchetype={(archId) => setConfig(structuredClone(ARCHETYPE_PRESETS[archId]))}
+        isSimpleModeActive={isSimpleProceduralMode}
+        onToggleSimpleMode={(active) => setIsSimpleProceduralMode(active)}
+        simpleOptions={simpleProceduralOptions}
+        onChangeSimpleOptions={setSimpleProceduralOptions}
+        metrics={meshMetrics}
+        onExportSimpleGLB={async () => {
+          if (!texturesRef.current) return;
+          const simpleRig = buildSimpleProceduralEnemy(
+            config,
+            texturesRef.current,
+            false,
+            false,
+            simpleProceduralOptions
+          );
+          try {
+            await exportEnemyToGLB(simpleRig, config, true, auraParticleMode);
+          } finally {
+            simpleRig.dispose();
+          }
+        }}
+        onExportSimpleHTML={async () => {
+          if (!texturesRef.current) return;
+          const simpleRig = buildSimpleProceduralEnemy(
+            config,
+            texturesRef.current,
+            false,
+            false,
+            simpleProceduralOptions
+          );
+          try {
+            await exportEnemyToHTML(simpleRig, config, auraParticleMode);
+          } finally {
+            simpleRig.dispose();
+          }
+        }}
         exportStatusMessage={exportStatusMessage}
       />
     </div>
