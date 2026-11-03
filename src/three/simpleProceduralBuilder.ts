@@ -301,10 +301,11 @@ export function buildSimpleProceduralEnemy(
     return m;
   };
 
-  const hScale = morph.heightScale;
-  const bulk = morph.torsoBulk;
-  const shoulderW = morph.shoulderWidth;
-  const limbLen = morph.limbLength;
+  const hScale = morph.heightScale * 1.05;
+  const rawBulk = morph.torsoBulk;
+  const bulk = rawBulk > 1.02 ? 0.88 + (rawBulk - 1.02) * 0.28 : rawBulk * 0.92;
+  const shoulderW = morph.shoulderWidth * 0.96;
+  const limbLen = Math.max(morph.limbLength * 1.08, 1.08);
 
   const rootBone = makeBone('RootBone', exportableGroup, 0, 0, 0);
   const pelvisY = isFloating
@@ -444,9 +445,9 @@ export function buildSimpleProceduralEnemy(
     // Store coreMesh reference
     torsoGroup.userData.coreMesh = coreMesh;
   } else {
-    // Flesh / Chitin / Plate Pelvis & Torso
+    // Flesh / Chitin / Plate Sleek Pelvis & V-Tapered Athletic Torso
     addPartMesh(
-      new THREE.CapsuleGeometry(0.19 * bulk, 0.14 * hScale, 4, seg),
+      new THREE.CapsuleGeometry(0.16 * bulk, 0.14 * hScale, 4, seg),
       secondaryTrimMat,
       pelvisGroup,
       'Simple_Pelvis',
@@ -455,12 +456,15 @@ export function buildSimpleProceduralEnemy(
       0,
       isQuadruped ? 1.25 : 0,
       0,
-      0
+      0,
+      1.0,
+      1.0,
+      0.82
     );
 
     const torsoGeo = isQuadruped
-      ? new THREE.CapsuleGeometry(0.25 * bulk, 0.48 * hScale, 4, seg)
-      : new THREE.CylinderGeometry(0.28 * shoulderW * bulk, 0.2 * bulk, 0.52 * hScale, seg);
+      ? new THREE.CylinderGeometry(0.24 * shoulderW * bulk, 0.17 * bulk, 0.56 * hScale, seg)
+      : new THREE.CylinderGeometry(0.26 * shoulderW * bulk, 0.16 * bulk, 0.54 * hScale, seg);
     addPartMesh(
       torsoGeo,
       primaryArmorMat,
@@ -471,7 +475,10 @@ export function buildSimpleProceduralEnemy(
       isQuadruped ? 0.08 * hScale : 0,
       isQuadruped ? 1.32 : 0,
       0,
-      0
+      0,
+      1.0,
+      1.0,
+      0.84
     );
 
     // Mammal / Beast Geometric Fur Crest along Spine & Neck
@@ -521,7 +528,7 @@ export function buildSimpleProceduralEnemy(
         const rY = (0.14 + r * 0.11) * hScale;
         for (const side of [-1, 1]) {
           addPartMesh(
-            new THREE.TorusGeometry(0.22 * bulk, 0.016 * bulk, 4, 8, Math.PI * 0.42),
+            new THREE.TorusGeometry(0.2 * bulk, 0.016 * bulk, 4, 8, Math.PI * 0.42),
             underbodyMat,
             torsoGroup,
             `Simple_RibBracket_${r + 1}_${side > 0 ? 'L' : 'R'}`,
@@ -583,12 +590,30 @@ export function buildSimpleProceduralEnemy(
   // ============================================================================
   // 2. HEAD, SKULL SOCKETS, SNOUT, HORNS & EXTRA HEADS (HYDRA / CERBERUS)
   // ============================================================================
+  const darkVoidMat = new THREE.MeshBasicMaterial({ color: 0x05070a, wireframe });
+  materialsToDispose.push(darkVoidMat);
+  const fangIvoryMat = new THREE.MeshStandardMaterial({
+    name: 'SimpleMat_IvoryFang',
+    color: 0xfefcf2,
+    roughness: 0.22,
+    metalness: 0.06,
+    wireframe,
+  });
+  materialsToDispose.push(fangIvoryMat);
+
   const buildSimpleHeadOnBone = (targetHeadBone: THREE.Bone, targetJawBone: THREE.Bone | null, prefix: string) => {
     const snoutLen = Math.max(0.25, morph.snoutLength);
+    const hasBeastMuzzle =
+      isQuadruped ||
+      isDragon ||
+      config.helm === 'lupine_maw' ||
+      config.helm === 'draconic_snout' ||
+      config.helm === 'tauren_bull_horns';
+
     if (isUndead) {
-      // Exposed Cranium Box/Sphere + Hollow Dark Eye Sockets + Glowing Pupils + Teeth
+      // Exposed Cranium + Hollow Dark Eye Sockets + Zygomatic Arches
       addPartMesh(
-        new THREE.BoxGeometry(0.24 * hScale, 0.24 * hScale, 0.26 * hScale),
+        new THREE.BoxGeometry(0.22 * hScale, 0.23 * hScale, 0.26 * hScale),
         underbodyMat,
         targetHeadBone,
         `${prefix}_SkullCranium`,
@@ -596,9 +621,6 @@ export function buildSimpleProceduralEnemy(
         0.06 * hScale,
         0
       );
-      // Hollow Dark Eye Sockets
-      const darkVoidMat = new THREE.MeshBasicMaterial({ color: 0x05070a, wireframe });
-      materialsToDispose.push(darkVoidMat);
       addPartMesh(
         new THREE.SphereGeometry(0.048 * hScale, 6, 6),
         darkVoidMat,
@@ -618,75 +640,166 @@ export function buildSimpleProceduralEnemy(
         0.12 * hScale
       );
     } else {
-      // Standard or Beast Head + Snout
+      // Aerodynamic Predator Cranium + Zygomatic Cheekbones + Tapered Snarling Snout
       addPartMesh(
-        new THREE.SphereGeometry(0.16 * hScale, seg, Math.max(6, seg - 2)),
+        new THREE.SphereGeometry(0.155 * hScale, seg, Math.max(6, seg - 2)),
         primaryArmorMat,
         targetHeadBone,
         `${prefix}_Cranium`,
         0,
         0.06 * hScale,
-        0
+        0,
+        0,
+        0,
+        0,
+        0.92,
+        0.92,
+        1.18
       );
-      if (isQuadruped || isDragon || config.helm === 'lupine_maw' || config.helm === 'draconic_snout') {
+      for (const side of [-1, 1]) {
         addPartMesh(
-          new THREE.ConeGeometry(0.11 * hScale, 0.28 * snoutLen * hScale, seg),
+          new THREE.BoxGeometry(0.055 * hScale, 0.042 * hScale, 0.11 * hScale),
           secondaryTrimMat,
+          targetHeadBone,
+          `${prefix}_Cheekbone_${side > 0 ? 'L' : 'R'}`,
+          side * 0.11 * hScale,
+          0.035 * hScale,
+          0.08 * hScale,
+          0,
+          side * 0.22,
+          -side * 0.16
+        );
+      }
+      if (hasBeastMuzzle) {
+        addPartMesh(
+          new THREE.ConeGeometry(0.105 * hScale, 0.3 * snoutLen * hScale, seg),
+          primaryArmorMat,
           targetHeadBone,
           `${prefix}_Snout`,
           0,
-          0.02 * hScale,
-          0.18 * hScale,
+          0.025 * hScale,
+          (0.14 + 0.08 * snoutLen) * hScale,
           Math.PI * 0.5,
           0,
-          0
+          0,
+          0.92,
+          0.78,
+          1.0
+        );
+        // Dark Nose Tip & Flared Nostrils
+        addPartMesh(
+          new THREE.BoxGeometry(0.068 * hScale, 0.042 * hScale, 0.045 * hScale),
+          darkVoidMat,
+          targetHeadBone,
+          `${prefix}_RhinariumNose`,
+          0,
+          0.042 * hScale,
+          (0.16 + 0.22 * snoutLen) * hScale
         );
       }
     }
 
-    // Glowing Eyes
-    addPartMesh(
-      new THREE.SphereGeometry(0.026 * hScale, 6, 6),
-      emissiveRuneMat,
-      targetHeadBone,
-      `${prefix}_Eye_L`,
-      0.065 * hScale,
-      0.07 * hScale,
-      0.145 * hScale
-    );
-    addPartMesh(
-      new THREE.SphereGeometry(0.026 * hScale, 6, 6),
-      emissiveRuneMat,
-      targetHeadBone,
-      `${prefix}_Eye_R`,
-      -0.065 * hScale,
-      0.07 * hScale,
-      0.145 * hScale
-    );
-
-    // Lower Jaw + Fangs
-    if (targetJawBone) {
+    // Glowing Predatory Eyes + Vertical Razor-Slit Pupils
+    for (const side of [-1, 1]) {
+      const sLabel = side > 0 ? 'L' : 'R';
       addPartMesh(
-        new THREE.BoxGeometry(0.16 * hScale, 0.06 * hScale, 0.22 * snoutLen * hScale),
+        new THREE.SphereGeometry(0.028 * hScale, 6, 6),
+        emissiveRuneMat,
+        targetHeadBone,
+        `${prefix}_Eye_${sLabel}`,
+        side * 0.072 * hScale,
+        0.072 * hScale,
+        0.138 * hScale,
+        0,
+        side * 0.2,
+        -side * 0.18,
+        0.88,
+        0.85,
+        1.15
+      );
+      addPartMesh(
+        new THREE.BoxGeometry(0.009 * hScale, 0.036 * hScale, 0.014 * hScale),
+        darkVoidMat,
+        targetHeadBone,
+        `${prefix}_SlitPupil_${sLabel}`,
+        side * 0.076 * hScale,
+        0.072 * hScale,
+        0.162 * hScale,
+        0,
+        side * 0.2,
+        -side * 0.12
+      );
+      // Fierce V-Slanted Angry Supraorbital Brow Ridge
+      addPartMesh(
+        new THREE.BoxGeometry(0.125 * hScale, 0.032 * hScale, 0.085 * hScale),
+        secondaryTrimMat,
+        targetHeadBone,
+        `${prefix}_AngryBrow_${sLabel}`,
+        side * 0.062 * hScale,
+        0.108 * hScale,
+        0.135 * hScale,
+        0.15,
+        side * 0.24,
+        -side * 0.34
+      );
+    }
+
+    // Upper Predator Fangs (Primary Saber Canines + Inner Incisors)
+    const fangZ = (hasBeastMuzzle ? 0.12 + 0.16 * snoutLen : 0.135) * hScale;
+    for (const side of [-1, 1]) {
+      addPartMesh(
+        new THREE.ConeGeometry(0.018 * hScale, 0.085 * hScale, 5),
+        fangIvoryMat,
+        targetHeadBone,
+        `${prefix}_UpperCanine_${side > 0 ? 'L' : 'R'}`,
+        side * 0.056 * hScale,
+        -0.018 * hScale,
+        fangZ,
+        Math.PI - 0.1,
+        0,
+        side * 0.08
+      );
+      addPartMesh(
+        new THREE.ConeGeometry(0.012 * hScale, 0.052 * hScale, 4),
+        fangIvoryMat,
+        targetHeadBone,
+        `${prefix}_UpperPremolar_${side > 0 ? 'L' : 'R'}`,
+        side * 0.064 * hScale,
+        -0.01 * hScale,
+        fangZ - 0.045 * hScale,
+        Math.PI - 0.08,
+        0,
+        side * 0.06
+      );
+    }
+
+    // Articulated Lower Jaw + Interlocking Lower Fangs
+    if (targetJawBone) {
+      const jawL = (hasBeastMuzzle ? 0.24 * snoutLen : 0.18) * hScale;
+      addPartMesh(
+        new THREE.BoxGeometry(0.135 * hScale, 0.048 * hScale, jawL),
         isUndead ? underbodyMat : secondaryTrimMat,
         targetJawBone,
         `${prefix}_LowerJaw`,
         0,
-        -0.02 * hScale,
-        0.06 * hScale
+        -0.018 * hScale,
+        jawL * 0.38
       );
+      for (const side of [-1, 1]) {
+        addPartMesh(
+          new THREE.ConeGeometry(0.016 * hScale, 0.072 * hScale, 5),
+          fangIvoryMat,
+          targetJawBone,
+          `${prefix}_LowerFang_${side > 0 ? 'L' : 'R'}`,
+          side * 0.048 * hScale,
+          0.022 * hScale,
+          jawL * 0.68,
+          0.16,
+          0,
+          -side * 0.1
+        );
+      }
     }
-
-    // Brow Ridge Crest
-    addPartMesh(
-      new THREE.BoxGeometry(0.24 * hScale, 0.035 * hScale, 0.08 * hScale),
-      secondaryTrimMat,
-      targetHeadBone,
-      `${prefix}_BrowRidge`,
-      0,
-      0.11 * hScale,
-      0.11 * hScale
-    );
 
     // Horns / Crown if hornLength > 0.2 (Multi-segmented horns with curved tips)
     if (morph.hornLength > 0.2) {

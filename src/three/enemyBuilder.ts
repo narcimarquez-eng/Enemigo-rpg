@@ -1923,26 +1923,34 @@ export function buildProceduralEnemy(
     return m;
   };
 
-  // Safe defaults for every morphology parameter
+  // Safe defaults for every morphology parameter + universal sleek/slender V-taper calibration ("más esbeltos")
   const rawM = config.morphology;
+  const rawBulk = Number.isFinite(rawM.torsoBulk) ? rawM.torsoBulk : 1.0;
+  const sleekBulk =
+    rawBulk > 1.02 ? 0.88 + (rawBulk - 1.02) * 0.28 : rawBulk * 0.92;
+  const rawLimb = Number.isFinite(rawM.limbLength) ? rawM.limbLength : 1.0;
+  const rawHeight = Number.isFinite(rawM.heightScale) ? rawM.heightScale : 1.0;
+  const rawNeck = Number.isFinite(rawM.neckLength) ? rawM.neckLength : 0.7;
+  const rawSnout = Number.isFinite(rawM.snoutLength) ? rawM.snoutLength : 0.8;
+  const boostedMuscleDef = Math.max(muscleDef, 0.85);
   const m = {
-    heightScale: Number.isFinite(rawM.heightScale) ? rawM.heightScale : 1.0,
-    torsoBulk: Number.isFinite(rawM.torsoBulk) ? rawM.torsoBulk : 1.0,
-    shoulderWidth: Number.isFinite(rawM.shoulderWidth) ? rawM.shoulderWidth : 1.0,
-    hornLength: Number.isFinite(rawM.hornLength) ? rawM.hornLength : 0.8,
-    hornCurve: Number.isFinite(rawM.hornCurve) ? rawM.hornCurve : 0.6,
-    pauldronSize: Number.isFinite(rawM.pauldronSize) ? rawM.pauldronSize : 1.0,
+    heightScale: rawHeight * 1.05,
+    torsoBulk: sleekBulk,
+    shoulderWidth: Number.isFinite(rawM.shoulderWidth) ? rawM.shoulderWidth * 0.96 : 1.0,
+    hornLength: Number.isFinite(rawM.hornLength) ? rawM.hornLength * 1.08 : 0.88,
+    hornCurve: Number.isFinite(rawM.hornCurve) ? rawM.hornCurve : 0.65,
+    pauldronSize: Number.isFinite(rawM.pauldronSize) ? rawM.pauldronSize * 0.92 : 0.92,
     weaponScale: Number.isFinite(rawM.weaponScale) ? rawM.weaponScale : 1.0,
     dorsalScale: Number.isFinite(rawM.dorsalScale) ? rawM.dorsalScale : 1.0,
-    limbLength: Number.isFinite(rawM.limbLength) ? rawM.limbLength : 1.0,
-    neckLength: Number.isFinite(rawM.neckLength) ? rawM.neckLength : 0.7,
+    limbLength: Math.max(rawLimb * 1.08, 1.08),
+    neckLength: rawNeck * 1.08,
     tailLength: Number.isFinite(rawM.tailLength) ? rawM.tailLength : 0.8,
-    snoutLength: Number.isFinite(rawM.snoutLength) ? rawM.snoutLength : 0.8,
+    snoutLength: rawSnout * 1.08,
     headCount: Number.isFinite(rawM.headCount) ? rawM.headCount : 1,
     auraShardCount: Number.isFinite(rawM.auraShardCount) ? rawM.auraShardCount : 12,
     furDensity,
     hairLength,
-    muscleDef,
+    muscleDef: boostedMuscleDef,
   };
 
   const { materials: matCfg, bodyPlan } = config;
@@ -2654,15 +2662,15 @@ export function buildProceduralEnemy(
   } else {
     const pelvisPts = [
       new THREE.Vector2(0.01, -0.24),
-      new THREE.Vector2(0.27 * m.torsoBulk, -0.16),
-      new THREE.Vector2(0.38 * m.torsoBulk, 0.02),
-      new THREE.Vector2(0.33 * m.torsoBulk, 0.18),
-      new THREE.Vector2(0.36 * m.torsoBulk, 0.36),
-      new THREE.Vector2(0.32 * m.torsoBulk, 0.48),
+      new THREE.Vector2(0.23 * m.torsoBulk, -0.16),
+      new THREE.Vector2(0.32 * m.torsoBulk, 0.02),
+      new THREE.Vector2(0.26 * m.torsoBulk, 0.18),
+      new THREE.Vector2(0.28 * m.torsoBulk, 0.36),
+      new THREE.Vector2(0.24 * m.torsoBulk, 0.48),
       new THREE.Vector2(0.01, 0.52),
     ];
     const pelvisGeo = trackGeo(new THREE.LatheGeometry(pelvisPts, seg(18, 12)));
-    pelvisGeo.scale(1.12, 1.0, 0.86);
+    pelvisGeo.scale(1.05, 1.02, 0.8);
     const pelvisMesh = new THREE.Mesh(pelvisGeo, underbodyMat);
     pelvisMesh.castShadow = true;
     pelvisGroup.add(pelvisMesh);
@@ -3271,53 +3279,133 @@ export function buildProceduralEnemy(
   const torsoHeight = 0.92 * m.heightScale;
 
   if (isBeholder) {
-    const orbBodyGeo = trackGeo(
-      new THREE.SphereGeometry(0.62 * m.torsoBulk, seg(24, 16), seg(18, 12))
+    const beholderVoidMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        name: 'Mat_BeholderVoid',
+        color: new THREE.Color('#070406'),
+        roughness: 0.9,
+        metalness: 0.05,
+        wireframe,
+      })
     );
+    const orbBodyGeo = trackGeo(
+      new THREE.SphereGeometry(0.56 * m.torsoBulk, seg(24, 16), seg(18, 12)),
+      0.018
+    );
+    orbBodyGeo.scale(0.88, 1.06, 0.96);
     const orbBodyMesh = new THREE.Mesh(orbBodyGeo, primaryArmorMat);
-    orbBodyMesh.position.y = torsoHeight * 0.55;
+    orbBodyMesh.position.y = torsoHeight * 0.56;
     orbBodyMesh.castShadow = true;
     torsoGroup.add(orbBodyMesh);
 
     const browGeo = trackGeo(
-      new THREE.TorusGeometry(0.44 * m.torsoBulk, 0.08, seg(12, 8), seg(24, 16))
+      new THREE.TorusGeometry(0.4 * m.torsoBulk, 0.068, seg(12, 8), seg(24, 16)),
+      0.012
     );
     const browMesh = new THREE.Mesh(browGeo, secondaryTrimMat);
     browMesh.position.set(0, torsoHeight * 0.58, 0.42 * m.torsoBulk);
     torsoGroup.add(browMesh);
+
+    // Fierce V-Slanted Angry Chitinous Brow Ridge + Vertical Razor-Slit Pupil + Snarling Fanged Maw
+    for (const side of [-1, 1]) {
+      const angryBrowGeo = trackGeo(
+        new THREE.CapsuleGeometry(0.052 * m.torsoBulk, 0.34 * m.torsoBulk, 6, 10),
+        0.012
+      );
+      angryBrowGeo.rotateZ(Math.PI / 2);
+      const angryBrow = new THREE.Mesh(angryBrowGeo, primaryArmorMat);
+      angryBrow.position.set(
+        side * 0.18 * m.torsoBulk,
+        torsoHeight * 0.78,
+        0.46 * m.torsoBulk
+      );
+      angryBrow.rotation.z = -side * 0.36;
+      angryBrow.rotation.y = side * 0.22;
+      torsoGroup.add(angryBrow);
+    }
+
+    const beholderPupilGeo = trackGeo(
+      new THREE.SphereGeometry(0.11 * m.torsoBulk, 12, 10),
+      0
+    );
+    beholderPupilGeo.scale(0.28, 1.45, 0.55);
+    const beholderPupil = new THREE.Mesh(beholderPupilGeo, beholderVoidMat);
+    beholderPupil.position.set(0, torsoHeight * 0.56, 0.68 * m.torsoBulk);
+    torsoGroup.add(beholderPupil);
+
+    // Gaping Abyssal Maw with 10 Jagged Ivory Fangs below the Central Eye
+    const beholderMawVoidGeo = trackGeo(
+      new THREE.SphereGeometry(0.28 * m.torsoBulk, 12, 10),
+      0.008
+    );
+    beholderMawVoidGeo.scale(1.15, 0.52, 0.65);
+    const beholderMawVoid = new THREE.Mesh(beholderMawVoidGeo, beholderVoidMat);
+    beholderMawVoid.position.set(0, torsoHeight * 0.24, 0.38 * m.torsoBulk);
+    torsoGroup.add(beholderMawVoid);
+
+    for (let f = 0; f < 10; f++) {
+      const isUpper = f < 5;
+      const idx = f % 5;
+      const u = idx / 4 - 0.5;
+      const fangGeo = trackGeo(
+        new THREE.ConeGeometry(0.032 * m.torsoBulk, 0.14 * m.torsoBulk, 6),
+        0.003
+      );
+      const fang = new THREE.Mesh(fangGeo, ivoryFangMat);
+      fang.position.set(
+        u * 0.44 * m.torsoBulk,
+        torsoHeight * (isUpper ? 0.31 : 0.16),
+        (0.46 - Math.abs(u) * 0.14) * m.torsoBulk
+      );
+      fang.rotation.x = isUpper ? Math.PI - 0.25 : 0.28;
+      fang.rotation.z = u * (isUpper ? 0.25 : -0.25);
+      torsoGroup.add(fang);
+    }
   } else if (isQuadruped && !isCentaur) {
     // Continuous Quadruped Thoracic Ribcage, Brisket & Muscular Shoulder Withers
     // Overlaps pelvisGroup croup at z = -0.25 and extends forward to z = +0.58 where forelegs & neck attach!
     if (!isUndeadSkeleton) {
       const thoraxCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, -0.02, -0.24),
-        new THREE.Vector3(0, 0.06 * m.heightScale, 0.08),
-        new THREE.Vector3(0, 0.16 * m.heightScale, 0.36),
-        new THREE.Vector3(0, 0.24 * m.heightScale, 0.54),
+        new THREE.Vector3(0, -0.01, -0.26),
+        new THREE.Vector3(0, 0.07 * m.heightScale, 0.08),
+        new THREE.Vector3(0, 0.17 * m.heightScale, 0.36),
+        new THREE.Vector3(0, 0.25 * m.heightScale, 0.55),
       ]);
-      const thoraxGeo = trackGeo(
-        new THREE.TubeGeometry(
-          thoraxCurve,
-          seg(18, 12),
-          0.41 * m.torsoBulk,
-          seg(18, 12),
-          false
-        ),
-        0.024
+      const rawThoraxGeo = new THREE.TubeGeometry(
+        thoraxCurve,
+        seg(20, 14),
+        0.36 * m.torsoBulk,
+        seg(18, 12),
+        false
       );
-      thoraxGeo.scale(0.92 * m.shoulderWidth, 1.06, 1.0);
+      // Sculpt athletic greyhound/panther/wyvern V-taper: tucked abdominal waist at rear (-Z) flaring into deep chest brisket (+Z)
+      const thPos = rawThoraxGeo.getAttribute('position');
+      for (let i = 0; i < thPos.count; i++) {
+        let tx = thPos.getX(i);
+        let ty = thPos.getY(i);
+        const tz = thPos.getZ(i);
+        const zFrac = Math.min(1, Math.max(0, (tz + 0.26) / 0.81));
+        const waistTuck = 0.72 + 0.34 * Math.pow(zFrac, 1.15);
+        tx *= waistTuck * 0.88 * m.shoulderWidth;
+        if (ty < 0) {
+          // Tuck ventral belly upward on the rear lumbar section
+          ty *= 0.68 + 0.38 * zFrac;
+        }
+        thPos.setXYZ(i, tx, ty, tz);
+      }
+      const thoraxGeo = trackGeo(rawThoraxGeo, 0.022);
       const thoraxMesh = new THREE.Mesh(thoraxGeo, primaryArmorMat);
       thoraxMesh.castShadow = true;
       torsoGroup.add(thoraxMesh);
 
-      // Pectoral Brisket / Front Chest Sphere closing the front of the ribcage smoothly
+      // Sleek Pectoral Brisket / Front Chest Sphere closing the front of the ribcage smoothly
       const brisketGeo = trackGeo(
-        new THREE.SphereGeometry(0.39 * m.torsoBulk, seg(18, 12), seg(14, 10)),
-        0.022
+        new THREE.SphereGeometry(0.35 * m.torsoBulk, seg(18, 12), seg(14, 10)),
+        0.02
       );
-      brisketGeo.scale(0.94 * m.shoulderWidth, 1.08, 1.15);
+      brisketGeo.scale(0.88 * m.shoulderWidth, 1.06, 1.16);
       const brisketMesh = new THREE.Mesh(brisketGeo, primaryArmorMat);
-      brisketMesh.position.set(0, 0.16 * m.heightScale, 0.42);
+      brisketMesh.position.set(0, 0.16 * m.heightScale, 0.43);
       brisketMesh.castShadow = true;
       torsoGroup.add(brisketMesh);
 
@@ -3759,32 +3847,32 @@ export function buildProceduralEnemy(
         }
       }
     } else {
-      // Blender-Sculpted Anatomical Lumbar-Thoracic Core Sleeve (Deeply bridges Pelvis_Chassis and Torso_Main)
+      // Blender-Sculpted Sleek Anatomical Lumbar-Thoracic Core Sleeve (Tapered athletic waist)
       const waistBridgePts = [
         new THREE.Vector2(0.01, -0.26),
-        new THREE.Vector2(0.35 * m.torsoBulk, -0.18),
-        new THREE.Vector2(0.32 * m.torsoBulk, 0.0),
-        new THREE.Vector2(0.36 * m.torsoBulk, 0.18),
+        new THREE.Vector2(0.28 * m.torsoBulk, -0.18),
+        new THREE.Vector2(0.24 * m.torsoBulk, 0.0),
+        new THREE.Vector2(0.29 * m.torsoBulk, 0.18),
         new THREE.Vector2(0.01, 0.26),
       ];
-      const waistBridgeGeo = trackGeo(new THREE.LatheGeometry(waistBridgePts, seg(18, 12)), 0.018);
-      waistBridgeGeo.scale(1.08, 1.0, 0.88);
+      const waistBridgeGeo = trackGeo(new THREE.LatheGeometry(waistBridgePts, seg(18, 12)), 0.016);
+      waistBridgeGeo.scale(1.02, 1.0, 0.82);
       const waistBridgeMesh = new THREE.Mesh(waistBridgeGeo, underbodyMat);
       waistBridgeMesh.position.set(0, -0.02, 0);
       torsoGroup.add(waistBridgeMesh);
 
       const cuirassPts = [
         new THREE.Vector2(0.01, -0.18),
-        new THREE.Vector2(0.28 * m.torsoBulk, -0.1),
-        new THREE.Vector2(0.34 * m.torsoBulk, 0.08),
-        new THREE.Vector2(0.43 * m.torsoBulk, torsoHeight * 0.42),
-        new THREE.Vector2(0.5 * m.torsoBulk * m.shoulderWidth * 0.85, torsoHeight * 0.78),
-        new THREE.Vector2(0.34 * m.torsoBulk, torsoHeight * 0.96),
-        new THREE.Vector2(0.22 * m.torsoBulk, torsoHeight * 1.04),
+        new THREE.Vector2(0.23 * m.torsoBulk, -0.1),
+        new THREE.Vector2(0.26 * m.torsoBulk, 0.08),
+        new THREE.Vector2(0.36 * m.torsoBulk, torsoHeight * 0.44),
+        new THREE.Vector2(0.46 * m.torsoBulk * m.shoulderWidth * 0.86, torsoHeight * 0.79),
+        new THREE.Vector2(0.31 * m.torsoBulk, torsoHeight * 0.96),
+        new THREE.Vector2(0.2 * m.torsoBulk, torsoHeight * 1.04),
         new THREE.Vector2(0.01, torsoHeight * 1.06),
       ];
-      const cuirassGeo = trackGeo(new THREE.LatheGeometry(cuirassPts, seg(20, 14)), 0.022);
-      cuirassGeo.scale(1.12, 1.0, 0.86);
+      const cuirassGeo = trackGeo(new THREE.LatheGeometry(cuirassPts, seg(20, 14)), 0.02);
+      cuirassGeo.scale(1.06, 1.02, 0.82);
       const cuirassMesh = new THREE.Mesh(cuirassGeo, primaryArmorMat);
       cuirassMesh.castShadow = true;
       torsoGroup.add(cuirassMesh);
@@ -4161,181 +4249,622 @@ export function buildProceduralEnemy(
       (config.helm === 'tauren_bull_horns' && !isHumanoidBullHorned)) &&
     !isSkeletalSkullFace
   ) {
-    // 1) Organic Sculpted Skull Cranium (Anchored around (0, 0.18, 0.04) overlapping neck end)
-    const craniumGeo = trackGeo(
-      new THREE.SphereGeometry(0.25, seg(18, 12), seg(14, 10)),
-      0.018
+    // =========================================================================================
+    // BLENDER-SCULPTED AGGRESSIVE PREDATOR / DRAGON / LUPINE / MINOTAUR HEAD & SNARLING FACE
+    // - Vertex-sculpted aerodynamic cranium with narrow temporal fossae, sharp zygomatic arches,
+    //   deep orbital eye sockets, and an overhanging V-scowl glabella
+    // - Fierce V-slanted supraorbital brow ridges + supraorbital hornlets/scales
+    // - Snarling upper muzzle with 4 nasolabial snarl folds, dorsal nasal ridge & flared nostrils
+    // - Multi-layered predatory eyes: dark socket rim, glowing sclera, intense iris & razor-slit pupil
+    // - Recessed dark oral cavity, forked predator tongue & 20 interlocking 3D fangs/carnassials!
+    // =========================================================================================
+    const predatorVoidMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        name: 'Mat_PredatorOralAndSocketVoid',
+        color: new THREE.Color('#070406'),
+        roughness: 0.9,
+        metalness: 0.05,
+        wireframe,
+      })
     );
-    craniumGeo.scale(0.98, 0.88, 1.24);
+    const predatorScleraMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        name: 'Mat_PredatorSclera',
+        color: new THREE.Color('#fef08a').lerp(new THREE.Color(matCfg.emissiveColor), 0.35),
+        emissive: new THREE.Color(matCfg.emissiveColor),
+        emissiveIntensity: 1.5,
+        roughness: 0.14,
+        metalness: 0.05,
+        wireframe,
+      })
+    );
+    const predatorIrisMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        name: 'Mat_PredatorIris',
+        color: new THREE.Color(matCfg.emissiveColor),
+        emissive: new THREE.Color(matCfg.emissiveColor),
+        emissiveIntensity: 3.6,
+        roughness: 0.08,
+        metalness: 0.1,
+        wireframe,
+      })
+    );
+    const predatorTongueMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        name: 'Mat_PredatorTongue',
+        color: new THREE.Color('#7f1d1d').lerp(new THREE.Color(matCfg.emissiveColor), 0.18),
+        roughness: 0.32,
+        metalness: 0.05,
+        wireframe,
+      })
+    );
+
+    // 1) Vertex-Sculpted Aerodynamic Predator Cranium
+    const rawCraniumGeo = new THREE.SphereGeometry(0.242, seg(24, 16), seg(18, 12));
+    const cPos = rawCraniumGeo.getAttribute('position');
+    for (let i = 0; i < cPos.count; i++) {
+      let x = cPos.getX(i);
+      let y = cPos.getY(i);
+      let z = cPos.getZ(i);
+      const ax = Math.abs(x);
+
+      // Narrow temporal fossae on upper sides for a sleeker, more slender skull silhouette
+      if (y > 0.01 && y < 0.16 && ax > 0.12 && z < 0.08) {
+        x *= 0.84;
+      }
+      // Flare sharp zygomatic cheekbone arches outward and forward
+      if (y > -0.06 && y < 0.05 && z > -0.02 && ax > 0.09) {
+        const zygoBoost = Math.exp(-Math.pow((y + 0.005) / 0.052, 2));
+        x *= 1.0 + 0.24 * zygoBoost;
+        z += 0.042 * zygoBoost;
+      }
+      // Carve deep recessed orbital eye sockets under the brow
+      if (y > 0.0 && y < 0.11 && z > 0.09 && ax > 0.045 && ax < 0.165) {
+        z -= 0.046;
+      }
+      // Protrude fierce furrowed V-scowl glabella & supraorbital brow ridge
+      if (y >= 0.068 && y < 0.155 && z > 0.08) {
+        const browV = 1.0 - Math.min(1.0, ax / 0.18) * 0.34;
+        z += 0.058 * browV;
+        y -= (1.0 - Math.min(1.0, ax / 0.13)) * 0.032; // Deep angry V-furrow at center
+      }
+      // Taper lower back skull so jaw hinge sits cleanly
+      if (y < -0.065) {
+        x *= 0.88;
+      }
+      cPos.setXYZ(i, x, y, z);
+    }
+    rawCraniumGeo.scale(0.92, 0.88, 1.28);
+    const craniumGeo = trackGeo(rawCraniumGeo, 0.016, 7.5, 0.28);
     const craniumMesh = new THREE.Mesh(craniumGeo, primaryArmorMat);
-    craniumMesh.position.set(0, 0.18, 0.04);
+    craniumMesh.position.set(0, 0.182, 0.04);
     craniumMesh.castShadow = true;
     headGroup.add(craniumMesh);
 
-    // 2) Sculpted Supraorbital Brow & Zygomatic Cheekbone Ridges + Masseter Jaw Muscles
+    // 2) Fierce V-Slanted Supraorbital Brow Ridges, Brow Hornlets, Zygomatic Arches & Masseter Muscles
     for (const side of [-1, 1]) {
-      const browGeo = trackGeo(new THREE.SphereGeometry(0.09, seg(12, 8), seg(10, 8)));
-      browGeo.scale(0.88, 0.58, 1.9);
+      // Swept V-slanted angry supraorbital brow ridge tube
+      const browCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.018, 0.228, 0.245),
+        new THREE.Vector3(side * 0.115, 0.268, 0.225),
+        new THREE.Vector3(side * 0.188, 0.252, 0.135),
+        new THREE.Vector3(side * 0.205, 0.238, 0.035),
+      ]);
+      const browGeo = trackGeo(
+        new THREE.TubeGeometry(browCurve, seg(14, 10), 0.038, seg(10, 8), false),
+        0.014
+      );
+      browGeo.scale(1.0, 0.82, 1.15);
       const browRidge = new THREE.Mesh(browGeo, secondaryTrimMat);
-      browRidge.position.set(side * 0.13, 0.25, 0.15);
-      browRidge.rotation.y = side * 0.2;
-      browRidge.rotation.z = -side * 0.16;
       headGroup.add(browRidge);
 
-      // Masseter Cheek / Jaw Muscle Bulge
+      // 2 Sharp Supraorbital Brow Spikes / Dragon Crest Scales above each eye
+      for (let b = 0; b < 2; b++) {
+        const browSpikeGeo = trackGeo(
+          new THREE.ConeGeometry(0.022 - b * 0.003, 0.095 - b * 0.015, 5),
+          0.004
+        );
+        const browSpike = new THREE.Mesh(
+          browSpikeGeo,
+          config.helm === 'draconic_snout' ? ivoryFangMat : secondaryTrimMat
+        );
+        browSpike.position.set(
+          side * (0.125 + b * 0.042),
+          0.275 - b * 0.008,
+          0.195 - b * 0.055
+        );
+        browSpike.rotation.x = -0.68 - b * 0.12;
+        browSpike.rotation.z = -side * (0.42 + b * 0.12);
+        headGroup.add(browSpike);
+      }
+
+      // Sculpted 3D Zygomatic Cheekbone Arch sweeping under the eye to the temple
+      const zygoCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.095, 0.162, 0.22),
+        new THREE.Vector3(side * 0.172, 0.165, 0.145),
+        new THREE.Vector3(side * 0.185, 0.178, 0.025),
+      ]);
+      const zygoGeo = trackGeo(
+        new THREE.TubeGeometry(zygoCurve, seg(12, 8), 0.028, seg(8, 6), false),
+        0.01
+      );
+      const zygoMesh = new THREE.Mesh(zygoGeo, primaryArmorMat);
+      headGroup.add(zygoMesh);
+
+      // Striated Masseter Jaw Muscle Bulge
       if (muscleDef > 0.15) {
-        const masseterGeo = trackGeo(new THREE.SphereGeometry(0.095, seg(10, 8), seg(8, 6)));
-        masseterGeo.scale(0.85, 0.95, 1.35);
+        const masseterGeo = trackGeo(new THREE.SphereGeometry(0.088, seg(10, 8), seg(8, 6)), 0.014);
+        masseterGeo.scale(0.78, 0.96, 1.38);
         const masseterMesh = new THREE.Mesh(masseterGeo, primaryArmorMat);
-        masseterMesh.position.set(side * 0.155, 0.13, 0.06);
+        masseterMesh.position.set(side * 0.148, 0.132, 0.055);
         headGroup.add(masseterMesh);
       }
 
-      // 3D Lupine / Feral Cheek & Jowl Hair Ruff Tufts
+      // 3D Lupine / Feral Cheek & Jowl Hair Ruff Tufts (Swept sharply back)
       if (furDensity > 0.15 && hairStyle !== 'none') {
-        const fScale = 0.75 + furDensity * 0.36;
+        const fScale = 0.72 + furDensity * 0.34;
         for (let c = 0; c < 3; c++) {
-          const cheekTuftGeo = trackFurLock(0.055 * fScale, (0.22 - c * 0.03) * fScale, 0.07);
+          const cheekTuftGeo = trackFurLock(0.05 * fScale, (0.23 - c * 0.03) * fScale, 0.07);
           const cheekTuft = new THREE.Mesh(cheekTuftGeo, hairStrandMat);
-          cheekTuft.position.set(side * 0.18, 0.19 - c * 0.055, 0.03 - c * 0.02);
-          cheekTuft.rotation.z = -side * (1.15 - c * 0.12);
-          cheekTuft.rotation.x = -0.58;
+          cheekTuft.position.set(side * 0.175, 0.19 - c * 0.052, 0.025 - c * 0.022);
+          cheekTuft.rotation.z = -side * (1.18 - c * 0.12);
+          cheekTuft.rotation.x = -0.64;
           headGroup.add(cheekTuft);
         }
       }
     }
 
-    // 3) Continuous Forward-Pointing Tapered Snout / Muzzle Bridge
-    const muzzleLen = snoutLen + 0.26;
+    // 3) Vertex-Sculpted Snarling Tapered Snout / Muzzle Bridge with Nasolabial Snarl Folds
+    const muzzleLen = snoutLen + 0.28;
     const snoutPts = [
       new THREE.Vector2(0.01, -0.04),
-      new THREE.Vector2(0.195, 0.0),                // Wide base embedded inside cranium
-      new THREE.Vector2(0.155, muzzleLen * 0.45),   // Mid nasal bridge
-      new THREE.Vector2(0.11, muzzleLen * 0.88),    // Muzzle tip
-      new THREE.Vector2(0.065, muzzleLen),
+      new THREE.Vector2(0.182, 0.0),                // Sleeker base embedded inside cranium
+      new THREE.Vector2(0.142, muzzleLen * 0.46),   // Tapered mid nasal bridge
+      new THREE.Vector2(0.098, muzzleLen * 0.88),   // Sharp predatory muzzle tip
+      new THREE.Vector2(0.058, muzzleLen),
       new THREE.Vector2(0.01, muzzleLen + 0.02),
     ];
-    const upperSnoutGeo = trackGeo(new THREE.LatheGeometry(snoutPts, seg(18, 12)));
-    upperSnoutGeo.rotateX(Math.PI / 2); // +Y -> +Z forward
-    upperSnoutGeo.scale(0.96, 0.72, 1.0);
+    const rawSnoutGeo = new THREE.LatheGeometry(snoutPts, seg(22, 14));
+    rawSnoutGeo.rotateX(Math.PI / 2); // +Y -> +Z forward
+    rawSnoutGeo.scale(0.88, 0.72, 1.0);
+
+    // Sculpt aggressive curled-up snarling upper lip & nasolabial snarl wrinkles along the snout
+    const snPos = rawSnoutGeo.getAttribute('position');
+    for (let i = 0; i < snPos.count; i++) {
+      let sx = snPos.getX(i);
+      let sy = snPos.getY(i);
+      const sz = snPos.getZ(i);
+      const zFrac = Math.min(1, Math.max(0, sz / Math.max(0.001, muzzleLen)));
+      const ax = Math.abs(sx);
+
+      // Flatten dorsal nasal bridge slightly for a sharp predatory plane
+      if (sy > 0.04 && ax < 0.065) {
+        sy *= 0.92;
+      }
+      // Curl upper lip upward along the sides to bare the upper fangs in a vicious snarl
+      if (sy < -0.015 && ax > 0.045 && zFrac > 0.15 && zFrac < 0.88) {
+        const snarlCurl = Math.sin(((zFrac - 0.15) / 0.73) * Math.PI);
+        sy += 0.028 * snarlCurl;
+        sx *= 1.06;
+      }
+      // High-frequency nasolabial snarl wrinkles along upper-lateral muzzle
+      if (sy > -0.02 && sy < 0.065 && ax > 0.04 && zFrac > 0.18 && zFrac < 0.82) {
+        const wrinkleWave = Math.sin(zFrac * 26.0) * 0.009 * Math.sin(zFrac * Math.PI);
+        sx += (sx >= 0 ? 1 : -1) * wrinkleWave;
+        sy += wrinkleWave * 0.65;
+      }
+      snPos.setXYZ(i, sx, sy, sz);
+    }
+    const upperSnoutGeo = trackGeo(rawSnoutGeo, 0.012, 7.5, 0.25);
     const upperSnoutMesh = new THREE.Mesh(upperSnoutGeo, primaryArmorMat);
-    upperSnoutMesh.position.set(0, 0.16, 0.06);
+    upperSnoutMesh.position.set(0, 0.162, 0.06);
     upperSnoutMesh.castShadow = true;
     headGroup.add(upperSnoutMesh);
 
+    // Dorsal Nasal Ridge Scutes / Snarl Plates along top of snout
+    const nasalScuteCount = 4;
+    for (let ns = 0; ns < nasalScuteCount; ns++) {
+      const nFrac = (ns + 0.5) / nasalScuteCount;
+      const scuteGeo = trackGeo(
+        new THREE.ConeGeometry(0.024 * (1.0 - nFrac * 0.3), 0.065 * (1.0 - nFrac * 0.25), 5),
+        0.003
+      );
+      scuteGeo.scale(0.85, 0.65, 1.35);
+      const scuteMesh = new THREE.Mesh(scuteGeo, secondaryTrimMat);
+      scuteMesh.position.set(
+        0,
+        0.242 - nFrac * 0.042,
+        0.09 + nFrac * (muzzleLen * 0.78)
+      );
+      scuteMesh.rotation.x = -0.52;
+      headGroup.add(scuteMesh);
+    }
+
     const snoutTipZ = 0.06 + muzzleLen;
 
-    // 4) Dark Feral Rhinarium (Nose Tip) anchored at snoutTipZ
-    const noseTipGeo = trackGeo(new THREE.SphereGeometry(0.065, seg(12, 8), seg(10, 8)));
-    noseTipGeo.scale(1.12, 0.78, 0.9);
+    // 4) Sculpted Rhinarium (Nose Tip) + Flared Nostril Wings + Recessed Dark Nostril Cavities
+    const noseTipGeo = trackGeo(new THREE.SphereGeometry(0.056, seg(12, 8), seg(10, 8)), 0.008);
+    noseTipGeo.scale(1.06, 0.76, 0.92);
     const noseTipMesh = new THREE.Mesh(noseTipGeo, underbodyMat);
-    noseTipMesh.position.set(0, 0.175, snoutTipZ);
+    noseTipMesh.position.set(0, 0.176, snoutTipZ);
     headGroup.add(noseTipMesh);
+
+    for (const side of [-1, 1]) {
+      // Flared Outer Nostril Wing (Ala Nasi)
+      const nostrilAlaGeo = trackGeo(new THREE.SphereGeometry(0.032, 10, 8), 0.006);
+      nostrilAlaGeo.scale(1.15, 0.82, 1.25);
+      const nostrilAla = new THREE.Mesh(nostrilAlaGeo, primaryArmorMat);
+      nostrilAla.position.set(side * 0.048, 0.182, snoutTipZ - 0.038);
+      nostrilAla.rotation.y = side * 0.35;
+      headGroup.add(nostrilAla);
+
+      // Deep Pitch-Black Nostril Cavity Opening
+      const nostrilVoidGeo = trackGeo(new THREE.SphereGeometry(0.02, 8, 6), 0);
+      nostrilVoidGeo.scale(0.75, 0.95, 1.2);
+      const nostrilVoid = new THREE.Mesh(nostrilVoidGeo, predatorVoidMat);
+      nostrilVoid.position.set(side * 0.046, 0.178, snoutTipZ - 0.022);
+      nostrilVoid.rotation.y = side * 0.42;
+      headGroup.add(nostrilVoid);
+    }
 
     if (config.helm === 'tauren_bull_horns' && config.raceCategory !== 'starter_animals') {
       const noseRingGeo = trackGeo(
-        new THREE.TorusGeometry(0.082, 0.018, seg(8, 6), seg(14, 10))
+        new THREE.TorusGeometry(0.078, 0.017, seg(8, 6), seg(14, 10))
       );
       const noseRingMesh = new THREE.Mesh(noseRingGeo, secondaryTrimMat);
-      noseRingMesh.position.set(0, 0.11, snoutTipZ - 0.04);
+      noseRingMesh.position.set(0, 0.11, snoutTipZ - 0.038);
       noseRingMesh.rotation.x = 0.3;
       headGroup.add(noseRingMesh);
     }
 
-    // 5) Glowing Predatory Eyes recessed under brow ridges
+    // 5) Fierce Multi-Layered Predatory Eyes (Dark Socket Rim + Glowing Sclera + Iris + Razor-Slit Vertical Pupil + Scowl Eyelid)
     for (const side of [-1, 1]) {
-      const eyeGeo = trackGeo(new THREE.SphereGeometry(0.046, seg(10, 8), seg(8, 6)));
-      eyeGeo.scale(0.7, 0.82, 1.3);
-      const eyeMesh = new THREE.Mesh(eyeGeo, emissiveRuneMat);
-      eyeMesh.position.set(side * 0.145, 0.22, 0.17);
-      headGroup.add(eyeMesh);
+      const eyeX = side * 0.132;
+      const eyeY = 0.218;
+      const eyeZ = 0.178;
+
+      // Deep dark orbital socket ring
+      const orbitRimGeo = trackGeo(
+        new THREE.TorusGeometry(0.048, 0.013, seg(8, 6), seg(14, 10)),
+        0.005
+      );
+      const orbitRim = new THREE.Mesh(orbitRimGeo, predatorVoidMat);
+      orbitRim.position.set(eyeX, eyeY, eyeZ - 0.005);
+      orbitRim.rotation.y = side * 0.38;
+      orbitRim.rotation.z = -side * 0.28;
+      headGroup.add(orbitRim);
+
+      // Glowing Sclera Eyeball
+      const scleraGeo = trackGeo(new THREE.SphereGeometry(0.044, seg(12, 8), seg(10, 8)), 0.003);
+      scleraGeo.scale(0.84, 0.88, 1.22);
+      const scleraMesh = new THREE.Mesh(scleraGeo, predatorScleraMat);
+      scleraMesh.position.set(eyeX, eyeY, eyeZ);
+      scleraMesh.rotation.y = side * 0.28;
+      scleraMesh.rotation.z = -side * 0.22;
+      headGroup.add(scleraMesh);
+
+      // Intense Glowing Predator Iris
+      const irisGeo = trackGeo(new THREE.SphereGeometry(0.031, seg(10, 8), seg(8, 6)), 0.002);
+      irisGeo.scale(0.85, 0.92, 0.72);
+      const irisMesh = new THREE.Mesh(irisGeo, predatorIrisMat);
+      irisMesh.position.set(eyeX + side * 0.012, eyeY, eyeZ + 0.028);
+      irisMesh.rotation.y = side * 0.32;
+      headGroup.add(irisMesh);
+
+      // Contracted Vertical Razor-Slit Predator Pupil
+      const pupilGeo = trackGeo(new THREE.SphereGeometry(0.018, 10, 8), 0);
+      pupilGeo.scale(0.32, 1.28, 0.55);
+      const pupilMesh = new THREE.Mesh(pupilGeo, predatorVoidMat);
+      pupilMesh.position.set(eyeX + side * 0.016, eyeY, eyeZ + 0.041);
+      pupilMesh.rotation.y = side * 0.32;
+      pupilMesh.rotation.z = -side * 0.16;
+      headGroup.add(pupilMesh);
+
+      // Angry Slanted Upper Eyelid Fold cutting across the top of the eye
+      const lidGeo = trackGeo(new THREE.CapsuleGeometry(0.013, 0.068, 6, 8), 0.004);
+      lidGeo.rotateZ(Math.PI / 2);
+      const lidMesh = new THREE.Mesh(lidGeo, primaryArmorMat);
+      lidMesh.position.set(eyeX + side * 0.006, eyeY + 0.024, eyeZ + 0.022);
+      lidMesh.rotation.y = side * 0.32;
+      lidMesh.rotation.z = -side * 0.34; // Fierce inward V-scowl slant!
+      headGroup.add(lidMesh);
     }
 
-    // 6) Continuous Lower Mandible + Interlocking Fangs (Anchored at jawGroup hinge (0, 0.09, 0.06) and extending +Z forward)
-    const jawLen = snoutLen + 0.22;
+    // 6) Recessed Dark Oral Cavity + Upper Serrated Dentition (10 Sculpted Upper Fangs, Incisors & Carnassials)
+    const upperPalateGeo = trackGeo(
+      new THREE.CylinderGeometry(0.072, 0.125, muzzleLen * 0.82, seg(14, 10)),
+      0.006
+    );
+    upperPalateGeo.rotateX(Math.PI / 2);
+    upperPalateGeo.scale(0.92, 0.36, 1.0);
+    const upperPalateVoid = new THREE.Mesh(upperPalateGeo, predatorVoidMat);
+    upperPalateVoid.position.set(0, 0.126, 0.08 + muzzleLen * 0.42);
+    headGroup.add(upperPalateVoid);
+
+    // 4 Sharp Upper Front Incisors at the tip of the snarling premaxilla
+    for (let inc = 0; inc < 4; inc++) {
+      const u = (inc / 3) - 0.5;
+      const incX = u * 0.086;
+      const incGeo = trackGeo(new THREE.ConeGeometry(0.013, 0.056, 7), 0.002);
+      incGeo.rotateX(Math.PI - 0.12);
+      const incMesh = new THREE.Mesh(incGeo, ivoryFangMat);
+      incMesh.position.set(incX, 0.118, snoutTipZ - 0.036 - Math.abs(u) * 0.018);
+      headGroup.add(incMesh);
+    }
+
+    // Paired Primary Curved Upper Saber / Draconic Canines + 3 Lateral Carnassial Premolars per side
+    const isSaberOrApex =
+      config.archetype.startsWith('df_') ||
+      config.archetype === 'sabertooth_tiger' ||
+      config.archetype === 'feral_shadow_panther' ||
+      config.archetype === 'manticore_chimera' ||
+      config.archetype === 'cerberus_hellhound' ||
+      config.archetype === 'dire_wolf' ||
+      isDragon;
+    const primaryFangLen = isSaberOrApex ? 0.155 : 0.128;
+    const primaryFangRad = isSaberOrApex ? 0.031 : 0.027;
+
+    for (const side of [-1, 1]) {
+      // Primary Upper Canine Fang (Curved predator saber/fang)
+      const upperFangGeo = trackGeo(
+        new THREE.ConeGeometry(primaryFangRad, primaryFangLen, seg(10, 8)),
+        0.003
+      );
+      upperFangGeo.rotateX(Math.PI - 0.1);
+      const upperFang = new THREE.Mesh(upperFangGeo, ivoryFangMat);
+      upperFang.position.set(side * 0.078, 0.095, 0.06 + muzzleLen * 0.76);
+      upperFang.rotation.z = side * 0.08;
+      upperFang.castShadow = true;
+      headGroup.add(upperFang);
+
+      // 3 Serrated Upper Carnassial / Molar Teeth behind the primary canine
+      for (let mIdx = 0; mIdx < 3; mIdx++) {
+        const mFrac = (mIdx + 1) / 4;
+        const molarH = (0.078 - mIdx * 0.012) * (isSaberOrApex ? 1.15 : 1.0);
+        const molarR = 0.019 - mIdx * 0.002;
+        const molarGeo = trackGeo(new THREE.ConeGeometry(molarR, molarH, 6), 0.002);
+        molarGeo.rotateX(Math.PI - 0.08);
+        const molarMesh = new THREE.Mesh(molarGeo, ivoryFangMat);
+        molarMesh.position.set(
+          side * (0.084 + mIdx * 0.014),
+          0.112,
+          0.06 + muzzleLen * (0.64 - mFrac * 0.44)
+        );
+        molarMesh.rotation.z = side * 0.06;
+        headGroup.add(molarMesh);
+      }
+    }
+
+    // 7) Sleek Articulated Lower Mandible + Forked Predator Tongue + 10 Interlocking Lower Fangs/Teeth
+    const jawLen = snoutLen + 0.24;
     const jawPts = [
       new THREE.Vector2(0.01, -0.04),
-      new THREE.Vector2(0.155, 0.0),               // Wide mandibular hinge inside skull
-      new THREE.Vector2(0.125, jawLen * 0.5),
-      new THREE.Vector2(0.085, jawLen * 0.9),
+      new THREE.Vector2(0.142, 0.0),               // Sleeker mandibular hinge inside skull
+      new THREE.Vector2(0.114, jawLen * 0.52),
+      new THREE.Vector2(0.076, jawLen * 0.9),
       new THREE.Vector2(0.01, jawLen + 0.02),
     ];
-    const lowerJawGeo = trackGeo(new THREE.LatheGeometry(jawPts, seg(16, 12)));
+    const lowerJawGeo = trackGeo(new THREE.LatheGeometry(jawPts, seg(18, 12)), 0.012);
     lowerJawGeo.rotateX(Math.PI / 2); // +Y -> +Z forward
-    lowerJawGeo.scale(0.92, 0.54, 1.0);
+    lowerJawGeo.scale(0.86, 0.5, 1.0);
     const lowerJawMesh = new THREE.Mesh(lowerJawGeo, underbodyMat);
     lowerJawMesh.position.set(0, 0.0, 0.0);
+    lowerJawMesh.castShadow = true;
     jawGroup.add(lowerJawMesh);
+
+    // Recessed Dark Lower Oral Floor + Muscular Predator Tongue with Forked Tip
+    const tongueCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.022, jawLen * 0.18),
+      new THREE.Vector3(0, 0.034, jawLen * 0.58),
+      new THREE.Vector3(0, 0.026, jawLen * 0.88),
+    ]);
+    const tongueGeo = trackGeo(
+      new THREE.TubeGeometry(tongueCurve, seg(10, 8), 0.028, seg(8, 6), false),
+      0.004
+    );
+    tongueGeo.scale(1.15, 0.48, 1.0);
+    const tongueMesh = new THREE.Mesh(tongueGeo, predatorTongueMat);
+    jawGroup.add(tongueMesh);
+
+    for (const side of [-1, 1]) {
+      const forkTipGeo = trackGeo(new THREE.ConeGeometry(0.012, 0.055, 5), 0.002);
+      forkTipGeo.rotateX(Math.PI * 0.52);
+      const forkTip = new THREE.Mesh(forkTipGeo, predatorTongueMat);
+      forkTip.position.set(side * 0.014, 0.024, jawLen * 0.92);
+      forkTip.rotation.y = side * 0.22;
+      jawGroup.add(forkTip);
+    }
+
+    // 4 Sharp Lower Front Incisors at the tip of the mandible
+    for (let inc = 0; inc < 4; inc++) {
+      const u = (inc / 3) - 0.5;
+      const incX = u * 0.068;
+      const incGeo = trackGeo(new THREE.ConeGeometry(0.011, 0.048, 6), 0.002);
+      const incMesh = new THREE.Mesh(incGeo, ivoryFangMat);
+      incMesh.position.set(incX, 0.036, jawLen * 0.88 - Math.abs(u) * 0.015);
+      incMesh.rotation.x = 0.18;
+      jawGroup.add(incMesh);
+    }
 
     for (const side of [-1, 1]) {
       const isBoar =
         config.archetype === 'rabid_razorback_boar' ||
         config.archetype === 'iron_boar_juggernaut' ||
-        config.archetype === 'phantom_armored_boar';
-      // Lower canines / tusks anchored on front of lowerJawMesh
+        config.archetype === 'phantom_armored_boar' ||
+        config.archetype === 'df_iron_spined_boar_beast';
+      // Primary Lower Canines / Tusks anchored on front of lowerJawMesh
       const fangGeo = trackGeo(
-        new THREE.ConeGeometry(isBoar ? 0.038 : 0.026, isBoar ? 0.22 : 0.11, seg(10, 8))
+        new THREE.ConeGeometry(isBoar ? 0.038 : 0.026, isBoar ? 0.22 : 0.118, seg(10, 8)),
+        0.003
       );
       const fangMesh = new THREE.Mesh(fangGeo, ivoryFangMat);
       fangMesh.position.set(
-        side * (isBoar ? 0.095 : 0.068),
-        isBoar ? 0.08 : 0.045,
-        jawLen * 0.82
+        side * (isBoar ? 0.092 : 0.064),
+        isBoar ? 0.082 : 0.052,
+        jawLen * 0.8
       );
-      if (isBoar) {
-        fangMesh.rotation.x = 0.32;
-        fangMesh.rotation.z = -side * 0.26;
-      }
+      fangMesh.rotation.x = isBoar ? 0.34 : 0.14;
+      fangMesh.rotation.z = -side * (isBoar ? 0.28 : 0.1);
       jawGroup.add(fangMesh);
 
-      // Upper predatory canines hanging down from upper snout
-      const upperFangGeo = trackGeo(new THREE.ConeGeometry(0.028, 0.12, seg(10, 8)));
-      upperFangGeo.rotateX(Math.PI);
-      const upperFang = new THREE.Mesh(upperFangGeo, ivoryFangMat);
-      upperFang.position.set(side * 0.082, 0.1, 0.06 + muzzleLen * 0.72);
-      headGroup.add(upperFang);
+      // 3 Jagged Lower Premolars / Carnassial Teeth interlocking behind the lower canine
+      for (let mIdx = 0; mIdx < 3; mIdx++) {
+        const mFrac = (mIdx + 1) / 4;
+        const lMolarH = 0.068 - mIdx * 0.01;
+        const lMolarR = 0.017 - mIdx * 0.002;
+        const lMolarGeo = trackGeo(new THREE.ConeGeometry(lMolarR, lMolarH, 6), 0.002);
+        const lMolar = new THREE.Mesh(lMolarGeo, ivoryFangMat);
+        lMolar.position.set(
+          side * (0.068 + mIdx * 0.012),
+          0.038,
+          jawLen * (0.68 - mFrac * 0.42)
+        );
+        lMolar.rotation.x = 0.12;
+        lMolar.rotation.z = -side * 0.08;
+        jawGroup.add(lMolar);
+      }
     }
   } else if (config.helm === 'avian_phoenix_beak') {
-    const avianSkullGeo = trackGeo(
-      new THREE.SphereGeometry(0.24, seg(18, 14), seg(14, 10)),
-      0.016
-    );
-    avianSkullGeo.scale(0.96, 0.92, 1.18);
-    const avianSkull = new THREE.Mesh(avianSkullGeo, primaryArmorMat);
-    avianSkull.position.set(0, 0.19, 0.04);
-    avianSkull.castShadow = true;
-    headGroup.add(avianSkull);
-
-    // Sculpted Raptor Supraorbital Brow Ridges + Rabid Predatory Raptor Eyes
-    const raptorPupilMat = trackMat(
+    // =========================================================================================
+    // BLENDER-SCULPTED AGGRESSIVE RAPTOR / PHOENIX / GRIFFIN HEAD & SERRATED BEAK
+    // - Vertex-sculpted aerodynamic raptor skull with narrow temporal fossae & sharp cheekbones
+    // - Swept V-slanted angry supraorbital brow ridges + 2 raptor brow spikes per side
+    // - Dark orbital socket rim, glowing sclera, intense iris, vertical razor-slit pupil & angry eyelid
+    // - Sculpted cere with flared nostril cavities at base of hooked raptor beak
+    // - 12 Interlocking Upper & Lower Serrated Tomia Beak Fangs + Barbed Raptor Tongue!
+    // =========================================================================================
+    const raptorVoidMat = trackMat(
       new THREE.MeshStandardMaterial({
-        name: 'Mat_RaptorPupil',
-        color: new THREE.Color('#090505'),
-        roughness: 0.08,
-        metalness: 0.2,
+        name: 'Mat_RaptorVoid',
+        color: new THREE.Color('#070406'),
+        roughness: 0.9,
+        metalness: 0.08,
         wireframe,
       })
     );
+    const raptorScleraMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        name: 'Mat_RaptorSclera',
+        color: new THREE.Color('#fef08a').lerp(new THREE.Color(matCfg.emissiveColor), 0.35),
+        emissive: new THREE.Color(matCfg.emissiveColor),
+        emissiveIntensity: 1.5,
+        roughness: 0.14,
+        metalness: 0.05,
+        wireframe,
+      })
+    );
+    const raptorTongueMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        name: 'Mat_RaptorTongue',
+        color: new THREE.Color('#7f1d1d'),
+        roughness: 0.35,
+        metalness: 0.05,
+        wireframe,
+      })
+    );
+
+    const rawAvianGeo = new THREE.SphereGeometry(0.238, seg(22, 16), seg(16, 12));
+    const avPos = rawAvianGeo.getAttribute('position');
+    for (let i = 0; i < avPos.count; i++) {
+      let x = avPos.getX(i);
+      let y = avPos.getY(i);
+      let z = avPos.getZ(i);
+      const ax = Math.abs(x);
+      if (y > 0.01 && y < 0.15 && ax > 0.12 && z < 0.08) {
+        x *= 0.84;
+      }
+      if (y > -0.05 && y < 0.05 && z > -0.02 && ax > 0.09) {
+        const zygo = Math.exp(-Math.pow((y + 0.005) / 0.05, 2));
+        x *= 1.0 + 0.22 * zygo;
+        z += 0.038 * zygo;
+      }
+      if (y >= 0.065 && y < 0.15 && z > 0.08) {
+        const browV = 1.0 - Math.min(1.0, ax / 0.18) * 0.34;
+        z += 0.052 * browV;
+        y -= (1.0 - Math.min(1.0, ax / 0.13)) * 0.03;
+      }
+      avPos.setXYZ(i, x, y, z);
+    }
+    rawAvianGeo.scale(0.9, 0.88, 1.24);
+    const avianSkullGeo = trackGeo(rawAvianGeo, 0.016, 7.5, 0.28);
+    const avianSkull = new THREE.Mesh(avianSkullGeo, primaryArmorMat);
+    avianSkull.position.set(0, 0.188, 0.04);
+    avianSkull.castShadow = true;
+    headGroup.add(avianSkull);
+
     for (const side of [-1, 1]) {
-      const browGeo = trackGeo(new THREE.SphereGeometry(0.085, seg(12, 8), seg(10, 8)), 0.012);
-      browGeo.scale(0.85, 0.52, 1.85);
-      const browMesh = new THREE.Mesh(browGeo, primaryArmorMat);
-      browMesh.position.set(side * 0.135, 0.255, 0.14);
-      browMesh.rotation.y = side * 0.22;
-      browMesh.rotation.z = -side * 0.22;
+      const browCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.018, 0.228, 0.238),
+        new THREE.Vector3(side * 0.115, 0.268, 0.215),
+        new THREE.Vector3(side * 0.185, 0.252, 0.125),
+      ]);
+      const browGeo = trackGeo(
+        new THREE.TubeGeometry(browCurve, seg(12, 8), 0.036, seg(8, 6), false),
+        0.012
+      );
+      const browMesh = new THREE.Mesh(browGeo, secondaryTrimMat);
       headGroup.add(browMesh);
 
-      const eyeGeo = trackGeo(new THREE.SphereGeometry(0.048, seg(12, 8), seg(10, 8)), 0.004);
-      eyeGeo.scale(0.78, 0.92, 1.18);
-      const eyeMesh = new THREE.Mesh(eyeGeo, emissiveRuneMat);
-      eyeMesh.position.set(side * 0.135, 0.215, 0.165);
-      headGroup.add(eyeMesh);
+      for (let b = 0; b < 2; b++) {
+        const crestSpikeGeo = trackGeo(
+          new THREE.ConeGeometry(0.022 - b * 0.004, 0.11 - b * 0.02, 5),
+          0.004
+        );
+        const crestSpike = new THREE.Mesh(crestSpikeGeo, secondaryTrimMat);
+        crestSpike.position.set(
+          side * (0.125 + b * 0.038),
+          0.275 - b * 0.008,
+          0.185 - b * 0.055
+        );
+        crestSpike.rotation.x = -0.72 - b * 0.14;
+        crestSpike.rotation.z = -side * (0.38 + b * 0.12);
+        headGroup.add(crestSpike);
+      }
 
-      const pupilGeo = trackGeo(new THREE.SphereGeometry(0.022, 8, 6), 0);
-      pupilGeo.scale(0.55, 1.15, 0.65);
-      const pupilMesh = new THREE.Mesh(pupilGeo, raptorPupilMat);
-      pupilMesh.position.set(side * 0.155, 0.215, 0.198);
+      const eyeX = side * 0.128;
+      const eyeY = 0.215;
+      const eyeZ = 0.172;
+
+      const orbitRimGeo = trackGeo(
+        new THREE.TorusGeometry(0.046, 0.012, seg(8, 6), seg(14, 10)),
+        0.004
+      );
+      const orbitRim = new THREE.Mesh(orbitRimGeo, raptorVoidMat);
+      orbitRim.position.set(eyeX, eyeY, eyeZ - 0.005);
+      orbitRim.rotation.y = side * 0.34;
+      orbitRim.rotation.z = -side * 0.26;
+      headGroup.add(orbitRim);
+
+      const scleraGeo = trackGeo(new THREE.SphereGeometry(0.044, seg(12, 8), seg(10, 8)), 0.003);
+      scleraGeo.scale(0.82, 0.88, 1.2);
+      const scleraMesh = new THREE.Mesh(scleraGeo, raptorScleraMat);
+      scleraMesh.position.set(eyeX, eyeY, eyeZ);
+      scleraMesh.rotation.y = side * 0.26;
+      headGroup.add(scleraMesh);
+
+      const irisGeo = trackGeo(new THREE.SphereGeometry(0.031, seg(10, 8), seg(8, 6)), 0.002);
+      irisGeo.scale(0.84, 0.92, 0.7);
+      const irisMesh = new THREE.Mesh(irisGeo, emissiveRuneMat);
+      irisMesh.position.set(eyeX + side * 0.012, eyeY, eyeZ + 0.026);
+      irisMesh.rotation.y = side * 0.28;
+      headGroup.add(irisMesh);
+
+      const pupilGeo = trackGeo(new THREE.SphereGeometry(0.018, 8, 6), 0);
+      pupilGeo.scale(0.32, 1.28, 0.55);
+      const pupilMesh = new THREE.Mesh(pupilGeo, raptorVoidMat);
+      pupilMesh.position.set(eyeX + side * 0.016, eyeY, eyeZ + 0.039);
+      pupilMesh.rotation.y = side * 0.28;
+      pupilMesh.rotation.z = -side * 0.16;
       headGroup.add(pupilMesh);
+
+      // Fierce V-Slanted Upper Raptor Eyelid Fold
+      const lidGeo = trackGeo(new THREE.CapsuleGeometry(0.012, 0.064, 6, 8), 0.003);
+      lidGeo.rotateZ(Math.PI / 2);
+      const lidMesh = new THREE.Mesh(lidGeo, primaryArmorMat);
+      lidMesh.position.set(eyeX + side * 0.006, eyeY + 0.023, eyeZ + 0.02);
+      lidMesh.rotation.y = side * 0.3;
+      lidMesh.rotation.z = -side * 0.34;
+      headGroup.add(lidMesh);
     }
 
     // Curved Hooked Upper Raptor Beak starting inside skull
@@ -4345,22 +4874,45 @@ export function buildProceduralEnemy(
       new THREE.Vector3(0, 0.095, 0.35 + snoutLen * 0.85),
     ]);
     const beakGeo = trackGeo(
-      new THREE.TubeGeometry(beakCurve, seg(14, 10), 0.084, seg(12, 8), false),
+      new THREE.TubeGeometry(beakCurve, seg(14, 10), 0.082, seg(12, 8), false),
       0.012
     );
-    beakGeo.scale(0.86, 1.05, 1.0);
+    beakGeo.scale(0.82, 1.05, 1.0);
     const beakMesh = new THREE.Mesh(beakGeo, secondaryTrimMat);
     beakMesh.castShadow = true;
     headGroup.add(beakMesh);
 
-    // Sharp Hooked Upper Beak Tip + Serrated Tomia Fang Notches
-    const beakTipGeo = trackGeo(new THREE.ConeGeometry(0.056, 0.14, seg(10, 8)), 0.006);
+    // Sculpted Raptor Cere + Flared Nostril Cavities at Beak Root
+    for (const side of [-1, 1]) {
+      const cereNostrilGeo = trackGeo(new THREE.SphereGeometry(0.018, 8, 6), 0);
+      cereNostrilGeo.scale(0.7, 0.9, 1.25);
+      const cereNostril = new THREE.Mesh(cereNostrilGeo, raptorVoidMat);
+      cereNostril.position.set(side * 0.042, 0.212, 0.22 + snoutLen * 0.18);
+      headGroup.add(cereNostril);
+    }
+
+    // Sharp Hooked Upper Beak Tip + 6 Upper Serrated Tomia Fang Notches
+    const beakTipGeo = trackGeo(new THREE.ConeGeometry(0.054, 0.155, seg(10, 8)), 0.006);
     const beakTip = new THREE.Mesh(beakTipGeo, ivoryFangMat);
-    beakTip.position.set(0, 0.065, 0.36 + snoutLen * 0.86);
+    beakTip.position.set(0, 0.058, 0.36 + snoutLen * 0.86);
     beakTip.rotation.x = Math.PI - 0.32;
     headGroup.add(beakTip);
 
-    // Articulated Lower Raptor Beak on jawGroup + Saw-Tooth Beak Serrations
+    for (const side of [-1, 1]) {
+      for (let t = 0; t < 3; t++) {
+        const uTomiaGeo = trackGeo(new THREE.ConeGeometry(0.016, 0.058, 6), 0.002);
+        uTomiaGeo.rotateX(Math.PI - 0.15);
+        const uTomia = new THREE.Mesh(uTomiaGeo, ivoryFangMat);
+        uTomia.position.set(
+          side * 0.042,
+          0.118 - t * 0.012,
+          0.18 + (t + 0.5) * (snoutLen * 0.22)
+        );
+        headGroup.add(uTomia);
+      }
+    }
+
+    // Articulated Lower Raptor Beak on jawGroup + Barbed Raptor Tongue + 6 Saw-Tooth Lower Serrations
     const lowerBeakLen = 0.22 + snoutLen * 0.62;
     const lowerBeakCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0.0, 0.0),
@@ -4368,18 +4920,25 @@ export function buildProceduralEnemy(
       new THREE.Vector3(0, 0.015, lowerBeakLen),
     ]);
     const lowerBeakGeo = trackGeo(
-      new THREE.TubeGeometry(lowerBeakCurve, seg(12, 8), 0.058, seg(10, 8), false),
+      new THREE.TubeGeometry(lowerBeakCurve, seg(12, 8), 0.054, seg(10, 8), false),
       0.01
     );
-    lowerBeakGeo.scale(0.84, 0.72, 1.0);
+    lowerBeakGeo.scale(0.8, 0.72, 1.0);
     const lowerBeakMesh = new THREE.Mesh(lowerBeakGeo, secondaryTrimMat);
     jawGroup.add(lowerBeakMesh);
 
+    const rTongueGeo = trackGeo(new THREE.ConeGeometry(0.022, lowerBeakLen * 0.78, 6), 0.002);
+    rTongueGeo.rotateX(Math.PI * 0.52);
+    rTongueGeo.scale(0.85, 0.45, 1.0);
+    const rTongue = new THREE.Mesh(rTongueGeo, raptorTongueMat);
+    rTongue.position.set(0, 0.022, lowerBeakLen * 0.46);
+    jawGroup.add(rTongue);
+
     for (const side of [-1, 1]) {
       for (let t = 0; t < 3; t++) {
-        const tomiaGeo = trackGeo(new THREE.ConeGeometry(0.016, 0.052, 6), 0.003);
+        const tomiaGeo = trackGeo(new THREE.ConeGeometry(0.016, 0.055, 6), 0.003);
         const tomiaTooth = new THREE.Mesh(tomiaGeo, ivoryFangMat);
-        tomiaTooth.position.set(side * 0.038, 0.025, 0.06 + t * (lowerBeakLen * 0.25));
+        tomiaTooth.position.set(side * 0.036, 0.026, 0.06 + t * (lowerBeakLen * 0.25));
         tomiaTooth.rotation.x = 0.25;
         jawGroup.add(tomiaTooth);
       }
@@ -4540,9 +5099,15 @@ export function buildProceduralEnemy(
       const nostrilMesh = new THREE.Mesh(nostrilGeo, primaryArmorMat);
       nostrilMesh.position.set(side * 0.042, 0.15, 0.24 + noseLen * 0.72);
       headGroup.add(nostrilMesh);
+
+      const nostrilVoidGeo = trackGeo(new THREE.SphereGeometry(0.016, 8, 6), 0);
+      nostrilVoidGeo.scale(0.75, 0.9, 1.15);
+      const nostrilVoid = new THREE.Mesh(nostrilVoidGeo, slitPupilMat);
+      nostrilVoid.position.set(side * 0.044, 0.146, 0.25 + noseLen * 0.74);
+      headGroup.add(nostrilVoid);
     }
 
-    // 4) OJOS RABIOSOS (Large Bulging Rabid Bloodshot Eyes with Glowing Fiery Iris & Frenzied Slit Pupils)
+    // 4) OJOS RABIOSOS (Large Bulging Rabid Bloodshot Eyes with Glowing Fiery Iris, Frenzied Slit Pupils & Angry Slanted Eyelids)
     for (const side of [-1, 1]) {
       const eyeX = side * 0.105;
       const eyeY = 0.212;
@@ -4577,12 +5142,21 @@ export function buildProceduralEnemy(
 
       // Contracted vertical predatory slit pupil + pinpoint rabid highlight
       const pupilGeo = trackGeo(new THREE.SphereGeometry(0.02, 10, 8), 0);
-      pupilGeo.scale(0.38, 1.25, 0.55);
+      pupilGeo.scale(0.35, 1.28, 0.55);
       const pupilMesh = new THREE.Mesh(pupilGeo, slitPupilMat);
       pupilMesh.position.set(eyeX + side * 0.008, eyeY, eyeZ + 0.052);
       pupilMesh.rotation.y = side * 0.22;
-      pupilMesh.rotation.z = -side * 0.12;
+      pupilMesh.rotation.z = -side * 0.14;
       headGroup.add(pupilMesh);
+
+      // Fierce V-Slanted Angry Upper Eyelid Fold cutting across the top of the eye
+      const lidGeo = trackGeo(new THREE.CapsuleGeometry(0.014, 0.072, 6, 8), 0.004);
+      lidGeo.rotateZ(Math.PI / 2);
+      const lidMesh = new THREE.Mesh(lidGeo, primaryArmorMat);
+      lidMesh.position.set(eyeX + side * 0.004, eyeY + 0.026, eyeZ + 0.026);
+      lidMesh.rotation.y = side * 0.24;
+      lidMesh.rotation.z = -side * 0.36;
+      headGroup.add(lidMesh);
     }
 
     // 5) GRANDES DIENTES Y FAUCES DE TRASGO (Wide Snarling Upper Lip + Protruding Underslung Lower Jaw + Huge Jagged Fangs & Tusks)
@@ -4849,10 +5423,20 @@ export function buildProceduralEnemy(
 
       // Fierce contracted vertical slit pupil inside the burning eye
       const pupilGeo = trackGeo(new THREE.SphereGeometry(0.018, 8, 6), 0);
-      pupilGeo.scale(0.38, 1.25, 0.55);
+      pupilGeo.scale(0.34, 1.3, 0.55);
       const pupilMesh = new THREE.Mesh(pupilGeo, darkSocketMat);
       pupilMesh.position.set(eyeX + side * 0.005, eyeY, eyeZ + 0.036);
+      pupilMesh.rotation.z = -side * 0.16;
       headGroup.add(pupilMesh);
+
+      // Angry V-Slanted Bony Supraorbital Overhang cutting across the top of the eye socket
+      const bonyLidGeo = trackGeo(new THREE.CapsuleGeometry(0.013, 0.066, 6, 8), 0.004);
+      bonyLidGeo.rotateZ(Math.PI / 2);
+      const bonyLid = new THREE.Mesh(bonyLidGeo, skullBoneMat);
+      bonyLid.position.set(eyeX + side * 0.004, eyeY + 0.025, eyeZ + 0.018);
+      bonyLid.rotation.y = side * 0.22;
+      bonyLid.rotation.z = -side * 0.36;
+      headGroup.add(bonyLid);
     }
 
     // 3) Triangular Piriform Nasal Cavity (Cavidad Nasal de Calavera + Tabique Óseo)
@@ -4904,14 +5488,14 @@ export function buildProceduralEnemy(
     // 8 Prominent 3D Sculpted Upper Skeletal Teeth (Central/Lateral Incisors, Long Sharp Canines, Premolars)
     // Positioned cleanly in front of skullMouthVoid (z up to 0.282) hanging down from the maxillary arch!
     const skullUpperTeeth = [
-      { x: -0.108, r: 0.017, h: 0.064, isCanine: false, rotZ: -0.12 },
-      { x: -0.078, r: 0.021, h: 0.088, isCanine: true, rotZ: -0.06 },  // Left upper canine fang
-      { x: -0.048, r: 0.017, h: 0.068, isCanine: false, rotZ: -0.03 },
-      { x: -0.017, r: 0.018, h: 0.072, isCanine: false, rotZ: -0.01 }, // Left central incisor
-      { x: 0.017, r: 0.018, h: 0.072, isCanine: false, rotZ: 0.01 },   // Right central incisor
-      { x: 0.048, r: 0.017, h: 0.068, isCanine: false, rotZ: 0.03 },
-      { x: 0.078, r: 0.021, h: 0.088, isCanine: true, rotZ: 0.06 },   // Right upper canine fang
-      { x: 0.108, r: 0.017, h: 0.064, isCanine: false, rotZ: 0.12 },
+      { x: -0.108, r: 0.018, h: 0.072, isCanine: true, rotZ: -0.12 },
+      { x: -0.078, r: 0.024, h: 0.108, isCanine: true, rotZ: -0.06 },  // Left elongated skeletal saber canine fang
+      { x: -0.048, r: 0.018, h: 0.072, isCanine: false, rotZ: -0.03 },
+      { x: -0.017, r: 0.018, h: 0.076, isCanine: false, rotZ: -0.01 }, // Left central incisor
+      { x: 0.017, r: 0.018, h: 0.076, isCanine: false, rotZ: 0.01 },   // Right central incisor
+      { x: 0.048, r: 0.018, h: 0.072, isCanine: false, rotZ: 0.03 },
+      { x: 0.078, r: 0.024, h: 0.108, isCanine: true, rotZ: 0.06 },   // Right elongated skeletal saber canine fang
+      { x: 0.108, r: 0.018, h: 0.072, isCanine: true, rotZ: 0.12 },
     ];
     for (let t = 0; t < skullUpperTeeth.length; t++) {
       const sp = skullUpperTeeth[t];
@@ -4970,14 +5554,14 @@ export function buildProceduralEnemy(
 
     // 8 Prominent 3D Lower Skeletal Teeth anchored on jawGroup (protruding cleanly upward above the mandible rim!)
     const skullLowerTeeth = [
-      { x: -0.102, r: 0.016, h: 0.062, isCanine: false, rotZ: 0.1 },
-      { x: -0.074, r: 0.02, h: 0.086, isCanine: true, rotZ: 0.06 },   // Left lower canine fang
-      { x: -0.045, r: 0.016, h: 0.064, isCanine: false, rotZ: 0.03 },
-      { x: -0.016, r: 0.016, h: 0.066, isCanine: false, rotZ: 0.01 },
-      { x: 0.016, r: 0.016, h: 0.066, isCanine: false, rotZ: -0.01 },
-      { x: 0.045, r: 0.016, h: 0.064, isCanine: false, rotZ: -0.03 },
-      { x: 0.074, r: 0.02, h: 0.086, isCanine: true, rotZ: -0.06 },  // Right lower canine fang
-      { x: 0.102, r: 0.016, h: 0.062, isCanine: false, rotZ: -0.1 },
+      { x: -0.102, r: 0.017, h: 0.07, isCanine: true, rotZ: 0.1 },
+      { x: -0.074, r: 0.023, h: 0.102, isCanine: true, rotZ: 0.06 },   // Left elongated lower canine fang
+      { x: -0.045, r: 0.016, h: 0.068, isCanine: false, rotZ: 0.03 },
+      { x: -0.016, r: 0.016, h: 0.07, isCanine: false, rotZ: 0.01 },
+      { x: 0.016, r: 0.016, h: 0.07, isCanine: false, rotZ: -0.01 },
+      { x: 0.045, r: 0.016, h: 0.068, isCanine: false, rotZ: -0.03 },
+      { x: 0.074, r: 0.023, h: 0.102, isCanine: true, rotZ: -0.06 },  // Right elongated lower canine fang
+      { x: 0.102, r: 0.017, h: 0.07, isCanine: true, rotZ: -0.1 },
     ];
     for (let t = 0; t < skullLowerTeeth.length; t++) {
       const sp = skullLowerTeeth[t];
@@ -5264,7 +5848,7 @@ export function buildProceduralEnemy(
 
       cPos.setXYZ(i, x, y, z);
     }
-    craniumGeo.scale(0.98, 1.02, 1.12);
+    craniumGeo.scale(0.92, 1.02, 1.15);
     trackGeo(craniumGeo, 0.018, 7.5, 0.28);
     const craniumMesh = new THREE.Mesh(craniumGeo, humanoidFaceMat);
     craniumMesh.position.set(0, 0.195, 0.035);
@@ -5285,36 +5869,36 @@ export function buildProceduralEnemy(
     for (const side of [-1, 1]) {
       // Fierce V-slanted supraorbital brow ridge
       const browCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.018, 0.236, 0.242),
-        new THREE.Vector3(side * 0.102, 0.266, 0.232),
+        new THREE.Vector3(side * 0.016, 0.232, 0.246),
+        new THREE.Vector3(side * 0.102, 0.268, 0.234),
         new THREE.Vector3(side * 0.182, 0.252, 0.158),
       ]);
       const browGeo = trackGeo(
-        new THREE.TubeGeometry(browCurve, seg(12, 8), 0.036, seg(10, 8), false),
+        new THREE.TubeGeometry(browCurve, seg(12, 8), 0.038, seg(10, 8), false),
         0.014
       );
       const browMesh = new THREE.Mesh(browGeo, humanoidFaceMat);
       headGroup.add(browMesh);
 
       // Sculpted Zygomatic Cheekbone & Nasolabial Snarl Fold
-      const cheekGeo = trackGeo(new THREE.SphereGeometry(0.078, seg(12, 8), seg(10, 8)), 0.016);
-      cheekGeo.scale(1.12, 0.74, 1.22);
+      const cheekGeo = trackGeo(new THREE.SphereGeometry(0.076, seg(12, 8), seg(10, 8)), 0.016);
+      cheekGeo.scale(1.14, 0.72, 1.25);
       const cheekMesh = new THREE.Mesh(cheekGeo, humanoidFaceMat);
-      cheekMesh.position.set(side * 0.142, 0.15, 0.158);
-      cheekMesh.rotation.y = side * 0.26;
-      cheekMesh.rotation.z = -side * 0.16;
+      cheekMesh.position.set(side * 0.138, 0.15, 0.16);
+      cheekMesh.rotation.y = side * 0.28;
+      cheekMesh.rotation.z = -side * 0.18;
       headGroup.add(cheekMesh);
 
       // Lateral Humanoid or Pointed Vampire/Demon/Elven Ears
-      const earLen = hasPointedElvenOrDemonEars ? 0.22 : 0.11;
+      const earLen = hasPointedElvenOrDemonEars ? 0.24 : 0.12;
       const earGeo = trackGeo(
-        new THREE.ConeGeometry(0.052, earLen, seg(10, 8)),
+        new THREE.ConeGeometry(0.05, earLen, seg(10, 8)),
         0.012
       );
-      earGeo.scale(0.48, 1.0, 1.25);
+      earGeo.scale(0.46, 1.0, 1.28);
       const earMesh = new THREE.Mesh(earGeo, humanoidFaceMat);
       earMesh.position.set(
-        side * (hasPointedElvenOrDemonEars ? 0.235 : 0.205),
+        side * (hasPointedElvenOrDemonEars ? 0.228 : 0.198),
         0.195 + (hasPointedElvenOrDemonEars ? 0.025 : 0),
         0.01
       );
@@ -5323,7 +5907,7 @@ export function buildProceduralEnemy(
       headGroup.add(earMesh);
     }
 
-    // 3) Blender-Sculpted Humanoid Nose (Nasal Bridge + Nose Tip + Flared Nostril Wings)
+    // 3) Blender-Sculpted Humanoid Nose (Nasal Bridge + Nose Tip + Flared Nostril Wings + Dark Nostril Cavities)
     const noseBridgeLen = 0.12 + snoutLen * 0.22;
     const noseCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0.232, 0.185),
@@ -5331,31 +5915,37 @@ export function buildProceduralEnemy(
       new THREE.Vector3(0, 0.158, 0.262 + noseBridgeLen * 0.85),
     ]);
     const noseGeo = trackGeo(
-      new THREE.TubeGeometry(noseCurve, seg(12, 8), 0.036, seg(10, 8), false),
+      new THREE.TubeGeometry(noseCurve, seg(12, 8), 0.034, seg(10, 8), false),
       0.014
     );
-    noseGeo.scale(0.82, 1.04, 1.0);
+    noseGeo.scale(0.8, 1.04, 1.0);
     const noseMesh = new THREE.Mesh(noseGeo, humanoidFaceMat);
     noseMesh.castShadow = true;
     headGroup.add(noseMesh);
 
-    const noseTipGeo = trackGeo(new THREE.SphereGeometry(0.036, seg(10, 8), seg(8, 6)), 0.012);
-    noseTipGeo.scale(0.96, 0.84, 1.16);
+    const noseTipGeo = trackGeo(new THREE.SphereGeometry(0.035, seg(10, 8), seg(8, 6)), 0.012);
+    noseTipGeo.scale(0.94, 0.84, 1.18);
     const noseTipMesh = new THREE.Mesh(noseTipGeo, humanoidFaceMat);
     noseTipMesh.position.set(0, 0.154, 0.265 + noseBridgeLen * 0.86);
     headGroup.add(noseTipMesh);
 
     for (const side of [-1, 1]) {
       const nostrilAlaGeo = trackGeo(new THREE.SphereGeometry(0.024, 8, 6), 0.008);
-      nostrilAlaGeo.scale(1.1, 0.78, 1.15);
+      nostrilAlaGeo.scale(1.12, 0.78, 1.18);
       const nostrilAla = new THREE.Mesh(nostrilAlaGeo, humanoidFaceMat);
       nostrilAla.position.set(side * 0.034, 0.148, 0.248 + noseBridgeLen * 0.68);
       headGroup.add(nostrilAla);
+
+      const nostrilVoidGeo = trackGeo(new THREE.SphereGeometry(0.014, 8, 6), 0);
+      nostrilVoidGeo.scale(0.75, 0.9, 1.15);
+      const nostrilVoid = new THREE.Mesh(nostrilVoidGeo, darkPupilMat);
+      nostrilVoid.position.set(side * 0.034, 0.142, 0.256 + noseBridgeLen * 0.72);
+      headGroup.add(nostrilVoid);
     }
 
-    // 4) OJOS RABIOSOS / EXPRESIVOS HUMANOIDES (Deep Orbital Eyelid Rims + Sclera + Glowing Iris + Slit/Pinpoint Pupils)
+    // 4) OJOS RABIOSOS / AGRESIVOS (Deep Orbital Eyelid Rims + Sclera + Glowing Iris + Slit Pupils + Fierce V-Slanted Eyelids)
     for (const side of [-1, 1]) {
-      const eyeX = side * 0.095;
+      const eyeX = side * 0.092;
       const eyeY = 0.214;
       const eyeZ = 0.212;
 
@@ -5366,11 +5956,11 @@ export function buildProceduralEnemy(
       const orbitRim = new THREE.Mesh(orbitRimGeo, underbodyMat);
       orbitRim.position.set(eyeX, eyeY, eyeZ - 0.006);
       orbitRim.rotation.y = side * 0.22;
-      orbitRim.rotation.z = -side * 0.2;
+      orbitRim.rotation.z = -side * 0.22;
       headGroup.add(orbitRim);
 
       const scleraGeo = trackGeo(new THREE.SphereGeometry(0.045, seg(14, 10), seg(12, 8)), 0.004);
-      scleraGeo.scale(1.06, 0.92, 1.08);
+      scleraGeo.scale(1.04, 0.9, 1.1);
       const scleraMesh = new THREE.Mesh(scleraGeo, rabidScleraMat);
       scleraMesh.position.set(eyeX, eyeY, eyeZ);
       scleraMesh.rotation.y = side * 0.2;
@@ -5384,90 +5974,100 @@ export function buildProceduralEnemy(
       headGroup.add(irisMesh);
 
       const pupilGeo = trackGeo(new THREE.SphereGeometry(0.017, 10, 8), 0);
-      pupilGeo.scale(isFangedHumanoid ? 0.38 : 0.68, isFangedHumanoid ? 1.22 : 0.95, 0.55);
+      pupilGeo.scale(0.36, 1.25, 0.55);
       const pupilMesh = new THREE.Mesh(pupilGeo, darkPupilMat);
       pupilMesh.position.set(eyeX + side * 0.007, eyeY, eyeZ + 0.045);
       pupilMesh.rotation.y = side * 0.2;
+      pupilMesh.rotation.z = -side * 0.14;
       headGroup.add(pupilMesh);
+
+      // Fierce V-Slanted Angry Upper Eyelid Fold cutting across the top of the eye
+      const lidGeo = trackGeo(new THREE.CapsuleGeometry(0.013, 0.066, 6, 8), 0.004);
+      lidGeo.rotateZ(Math.PI / 2);
+      const lidMesh = new THREE.Mesh(lidGeo, humanoidFaceMat);
+      lidMesh.position.set(eyeX + side * 0.004, eyeY + 0.024, eyeZ + 0.022);
+      lidMesh.rotation.y = side * 0.22;
+      lidMesh.rotation.z = -side * 0.34;
+      headGroup.add(lidMesh);
     }
 
-    // 5) FAUCES Y DIENTES HUMANOIDES / COLMILLOS DE VAMPIRO, ONI Y GUERRERO
+    // 5) FAUCES AGRESIVAS Y COLMILLOS (Snarling Upper Lip + Dark Oral Cavity + Predator Tongue + Sharp Fangs)
     const upperMawGeo = trackGeo(
-      new THREE.CylinderGeometry(0.132, 0.148, 0.068, seg(16, 12), 2),
+      new THREE.CylinderGeometry(0.128, 0.142, 0.068, seg(16, 12), 2),
       0.012
     );
-    upperMawGeo.scale(1.08, 1.0, 0.92);
+    upperMawGeo.scale(1.04, 1.0, 0.92);
     const upperMawMesh = new THREE.Mesh(upperMawGeo, humanoidFaceMat);
     upperMawMesh.position.set(0, 0.115, 0.152);
     headGroup.add(upperMawMesh);
 
-    const mouthCavityGeo = trackGeo(new THREE.SphereGeometry(0.125, seg(12, 8), seg(10, 8)), 0.006);
-    mouthCavityGeo.scale(1.08, 0.64, 0.94);
+    const mouthCavityGeo = trackGeo(new THREE.SphereGeometry(0.122, seg(12, 8), seg(10, 8)), 0.006);
+    mouthCavityGeo.scale(1.05, 0.64, 0.94);
     const mouthCavityMesh = new THREE.Mesh(mouthCavityGeo, darkPupilMat);
     mouthCavityMesh.position.set(0, 0.094, 0.152);
     headGroup.add(mouthCavityMesh);
 
-    // Upper Row of 7 Sculpted 3D Humanoid Teeth & Prominent Canine Fangs
-    const fangMult = isFangedHumanoid ? 1.32 : 1.0;
+    // Upper Row of 7 Sculpted 3D Teeth & Prominent Predator Canine Fangs
+    const fangMult = isFangedHumanoid ? 1.46 : 1.22;
     const upperTeethSpecs = [
-      { x: -0.108, r: 0.022 * fangMult, h: 0.095 * fangMult, isFang: true, rotZ: -0.14 }, // Left upper canine fang
-      { x: -0.072, r: 0.018, h: 0.072, isFang: false, rotZ: -0.06 },
-      { x: -0.036, r: 0.019, h: 0.076, isFang: false, rotZ: -0.03 },
-      { x: 0.0, r: 0.019, h: 0.076, isFang: false, rotZ: 0.0 },
-      { x: 0.036, r: 0.019, h: 0.076, isFang: false, rotZ: 0.03 },
-      { x: 0.072, r: 0.018, h: 0.072, isFang: false, rotZ: 0.06 },
-      { x: 0.108, r: 0.022 * fangMult, h: 0.095 * fangMult, isFang: true, rotZ: 0.14 },  // Right upper canine fang
+      { x: -0.104, r: 0.023 * fangMult, h: 0.098 * fangMult, isFang: true, rotZ: -0.14 }, // Left upper canine fang
+      { x: -0.07, r: 0.018, h: 0.074, isFang: false, rotZ: -0.06 },
+      { x: -0.035, r: 0.019, h: 0.078, isFang: false, rotZ: -0.03 },
+      { x: 0.0, r: 0.019, h: 0.078, isFang: false, rotZ: 0.0 },
+      { x: 0.035, r: 0.019, h: 0.078, isFang: false, rotZ: 0.03 },
+      { x: 0.07, r: 0.018, h: 0.074, isFang: false, rotZ: 0.06 },
+      { x: 0.104, r: 0.023 * fangMult, h: 0.098 * fangMult, isFang: true, rotZ: 0.14 },  // Right upper canine fang
     ];
     for (let t = 0; t < upperTeethSpecs.length; t++) {
       const sp = upperTeethSpecs[t];
-      const zCurve = Math.cos((sp.x / 0.132) * (Math.PI * 0.42)) * 0.128;
+      const zCurve = Math.cos((sp.x / 0.128) * (Math.PI * 0.42)) * 0.128;
       const toothGeo = trackGeo(new THREE.ConeGeometry(sp.r, sp.h, seg(10, 8)), 0.004);
       const toothMesh = new THREE.Mesh(toothGeo, ivoryFangMat);
-      toothMesh.position.set(sp.x, 0.082 - (sp.isFang ? 0.008 : 0), 0.132 + zCurve);
-      toothMesh.rotation.x = Math.PI - 0.2;
+      toothMesh.position.set(sp.x, 0.082 - (sp.isFang ? 0.01 : 0), 0.132 + zCurve);
+      toothMesh.rotation.x = Math.PI - 0.18;
       toothMesh.rotation.z = sp.rotZ;
       headGroup.add(toothMesh);
     }
 
-    // Articulated Humanoid Lower Mandible, Chin & Lower Teeth Row on jawGroup
+    // Sleek Articulated Humanoid Lower Mandible, Chiseled Chin & Lower Teeth Row on jawGroup
     const jawLen = 0.215 + snoutLen * 0.18;
     const jawPts = [
       new THREE.Vector2(0.01, -0.04),
-      new THREE.Vector2(0.152, 0.0),
-      new THREE.Vector2(0.144, jawLen * 0.55),
-      new THREE.Vector2(0.112, jawLen * 0.92),
+      new THREE.Vector2(0.142, 0.0),
+      new THREE.Vector2(0.132, jawLen * 0.55),
+      new THREE.Vector2(0.098, jawLen * 0.92),
       new THREE.Vector2(0.01, jawLen + 0.025),
     ];
     const lowerJawGeo = trackGeo(new THREE.LatheGeometry(jawPts, seg(18, 12)), 0.016);
     lowerJawGeo.rotateX(Math.PI / 2);
-    lowerJawGeo.scale(1.02, 0.56, 1.0);
+    lowerJawGeo.scale(0.94, 0.54, 1.0);
     const lowerJawMesh = new THREE.Mesh(lowerJawGeo, humanoidFaceMat);
     lowerJawMesh.position.set(0, -0.032, 0.0);
     lowerJawMesh.castShadow = true;
     jawGroup.add(lowerJawMesh);
 
-    const chinGeo = trackGeo(new THREE.SphereGeometry(0.058, seg(12, 8), seg(10, 8)), 0.014);
-    chinGeo.scale(1.12, 0.86, 1.2);
+    const chinGeo = trackGeo(new THREE.SphereGeometry(0.054, seg(12, 8), seg(10, 8)), 0.014);
+    chinGeo.scale(1.06, 0.86, 1.22);
     const chinMesh = new THREE.Mesh(chinGeo, humanoidFaceMat);
     chinMesh.position.set(0, -0.05, jawLen * 0.92);
     jawGroup.add(chinMesh);
 
     const lowerTeethSpecs = [
-      { x: -0.114, r: 0.024 * fangMult, h: 0.11 * fangMult, rotZ: 0.18, rotX: 0.26 }, // Left lower canine tusk
-      { x: -0.078, r: 0.019, h: 0.078, rotZ: 0.09, rotX: 0.22 },
-      { x: -0.044, r: 0.018, h: 0.074, rotZ: 0.04, rotX: 0.24 },
+      { x: -0.108, r: 0.024 * fangMult, h: 0.112 * fangMult, rotZ: 0.18, rotX: 0.26 }, // Left lower canine tusk
+      { x: -0.074, r: 0.019, h: 0.078, rotZ: 0.09, rotX: 0.22 },
+      { x: -0.042, r: 0.018, h: 0.074, rotZ: 0.04, rotX: 0.24 },
       { x: -0.014, r: 0.018, h: 0.074, rotZ: 0.01, rotX: 0.25 },
       { x: 0.014, r: 0.018, h: 0.074, rotZ: -0.01, rotX: 0.25 },
-      { x: 0.044, r: 0.018, h: 0.074, rotZ: -0.04, rotX: 0.24 },
-      { x: 0.078, r: 0.019, h: 0.078, rotZ: -0.09, rotX: 0.22 },
-      { x: 0.114, r: 0.024 * fangMult, h: 0.11 * fangMult, rotZ: -0.18, rotX: 0.26 }, // Right lower canine tusk
+      { x: 0.042, r: 0.018, h: 0.074, rotZ: -0.04, rotX: 0.24 },
+      { x: 0.074, r: 0.019, h: 0.078, rotZ: -0.09, rotX: 0.22 },
+      { x: 0.108, r: 0.024 * fangMult, h: 0.112 * fangMult, rotZ: -0.18, rotX: 0.26 }, // Right lower canine tusk
     ];
     for (let t = 0; t < lowerTeethSpecs.length; t++) {
       const sp = lowerTeethSpecs[t];
-      const zCurve = Math.cos((sp.x / 0.135) * (Math.PI * 0.42)) * (jawLen * 0.84);
+      const zCurve = Math.cos((sp.x / 0.13) * (Math.PI * 0.42)) * (jawLen * 0.84);
       const fangGeo = trackGeo(new THREE.ConeGeometry(sp.r, sp.h, seg(10, 8)), 0.004);
       const fangMesh = new THREE.Mesh(fangGeo, ivoryFangMat);
-      fangMesh.position.set(sp.x, 0.016 + (Math.abs(sp.x) > 0.095 ? 0.015 : 0), 0.022 + zCurve);
+      fangMesh.position.set(sp.x, 0.016 + (Math.abs(sp.x) > 0.09 ? 0.016 : 0), 0.022 + zCurve);
       fangMesh.rotation.x = sp.rotX;
       fangMesh.rotation.z = sp.rotZ;
       jawGroup.add(fangMesh);
@@ -10471,7 +11071,7 @@ export function updateEnemyAnimation(
     torsoGroup.scale.set(breathScale, 1.0 + breath * 0.016, breathScale);
     torsoGroup.rotation.x = THREE.MathUtils.damp(torsoGroup.rotation.x, breath * 0.025, dampLambda, delta);
 
-    jawGroup.rotation.x = THREE.MathUtils.damp(jawGroup.rotation.x, 0.06 + Math.max(0, breath * 0.11), dampLambda, delta);
+    jawGroup.rotation.x = THREE.MathUtils.damp(jawGroup.rotation.x, 0.14 + Math.max(0, breath * 0.14), dampLambda, delta);
     neckGroup.rotation.y = THREE.MathUtils.damp(neckGroup.rotation.y, weightShift * 0.12, dampLambda, delta);
     neckGroup.rotation.x = THREE.MathUtils.damp(neckGroup.rotation.x, breath * 0.035, dampLambda, delta);
     headGroup.rotation.y = THREE.MathUtils.damp(headGroup.rotation.y, weightShift * 0.11 + alertLook * 0.06, dampLambda, delta);
