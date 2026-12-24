@@ -59,6 +59,8 @@ export interface SculptSpec {
   voxel: number;
   fine?: FineZone[];
   relief?: ReliefFn;
+  /** Relieve milimétrico (poros, arrugas, hebras): no cabe en la malla y solo se usa al hornear texturas. */
+  detail?: ReliefFn;
   /** Suavidad de la transición de pesos entre huesos (metros). */
   skinSoftness?: number;
   /** Repeticiones por metro de la textura de microdetalle. */
@@ -231,6 +233,11 @@ function compilePrim(p: Prim, bone: number): CompiledPrim {
   };
 }
 
+/** Escultura de la que salió cada malla, para poder hornear su superficie exacta en texturas. */
+export const SCULPT_OF = new WeakMap<THREE.BufferGeometry, SculptedBody>();
+/** Lleva un punto a la piel real; escribe allí su normal y su color. Devuelve false si queda lejos. */
+export type SurfaceProbe = (p: THREE.Vector3, n: THREE.Vector3, c: THREE.Color) => boolean;
+
 interface Chunk {
   pos: Float32Array;
   tri: Uint32Array;
@@ -243,6 +250,8 @@ export class SculptedBody {
   private softness: number;
   private regions: number;
   private relief?: ReliefFn;
+  private detail?: ReliefFn;
+  private painter?: PaintFn;
   // Datos por vértice conservados para poder repintar sin volver a esculpir
   private vReg: Float32Array;
   private vAo: Float32Array;
@@ -253,6 +262,7 @@ export class SculptedBody {
     this.softness = spec.skinSoftness ?? 0.035;
     this.regions = spec.regions;
     this.relief = spec.relief;
+    this.detail = spec.detail;
     this.prims = spec.prims.map((p) => this.compile(p));
 
     const chunks: Chunk[] = [this.polygonize(spec.voxel, undefined, spec.fine ?? [])];
@@ -299,6 +309,7 @@ export class SculptedBody {
       this.vAo[i] = clamp01(ao);
     }
     this.geometry = this.assemble(pos, nrm, tri, spec.uvScale ?? 3);
+    SCULPT_OF.set(this.geometry, this);
   }
 
   private compile(p: Prim): CompiledPrim {
@@ -351,6 +362,32 @@ export class SculptedBody {
       sum += w;
     }
     for (let r = 0; r < out.length; r++) out[r] /= sum;
+  }
+
+  /** Prepara el muestreo de la piel alrededor de un punto. */
+  probe(x: number, y: number, z: number, radius: number): SurfaceProbe {
+    const near = this.nearby(x, y, z, radius + 0.03), wide = this.nearby(x, y, z, radius + 0.09);
+    const reg = new Float32Array(this.regions), g: V3 = [0, 0, 0], detail = this.detail, relief = this.relief;
+    const v: PaintInput = { x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, ao: 1, relief: 0, reg };
+    const fine = (a: number, b: number, c: number) => fieldDist(near, a, b, c) - (relief?.(a, b, c, reg) ?? 0) - (detail?.(a, b, c, reg) ?? 0);
+    return (p, n, c) => {
+      const ox = p.x, oy = p.y, oz = p.z;
+      this.regionWeights(near, p.x, p.y, p.z, reg);
+      for (let i = 0; i < 3; i++) {
+        const f = Math.max(-0.03, Math.min(0.03, this.grad(near, reg, p.x, p.y, p.z, 0.003, g)));
+        p.x -= g[0] * f; p.y -= g[1] * f; p.z -= g[2] * f;
+      }
+      if (Math.hypot(p.x - ox, p.y - oy, p.z - oz) > 0.07) return false;
+      let ao = 1;
+      for (const [h, w] of [[0.015, 0.5], [0.05, 0.45], [0.13, 0.4]]) ao -= w * clamp01(1 - fieldDist(wide, p.x + g[0] * h, p.y + g[1] * h, p.z + g[2] * h) / h);
+      const e = 0.0014, a = fine(p.x + e, p.y - e, p.z - e), b = fine(p.x - e, p.y - e, p.z + e), d = fine(p.x - e, p.y + e, p.z - e), q = fine(p.x + e, p.y + e, p.z + e);
+      n.set(a - b - d + q, -a - b + d + q, -a + b - d + q).normalize();
+      v.x = p.x; v.y = p.y; v.z = p.z; v.nx = g[0]; v.ny = g[1]; v.nz = g[2]; v.ao = clamp01(ao);
+      v.relief = (relief?.(p.x, p.y, p.z, reg) ?? 0) + (detail?.(p.x, p.y, p.z, reg) ?? 0) * 2;
+      c.setRGB(1, 1, 1); this.painter?.(v, c);
+      c.multiplyScalar(0.12 + 0.88 * smooth(0.06, 0.5, v.ao)); // fondo de bocas y pliegues
+      return true;
+    };
   }
 
   /** Pesos de esqueleto en un punto: transición suave según la distancia a los volúmenes de cada hueso. */
@@ -556,6 +593,7 @@ export class SculptedBody {
   }
 
   paint(fn: PaintFn, geo: THREE.BufferGeometry = this.geometry) {
+    this.painter = fn;
     const P = geo.getAttribute('position'), N = geo.getAttribute('normal');
     const C = geo.getAttribute('color') as THREE.BufferAttribute;
     const col = new THREE.Color();

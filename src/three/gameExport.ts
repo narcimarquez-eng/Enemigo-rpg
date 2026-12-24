@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type { EnemyConfig } from '../types/enemy';
 import { buildProceduralEnemy } from './enemyBuilder';
 import { createProceduralTextureSet } from './proceduralTextures';
@@ -10,7 +11,7 @@ export async function packRealistic(config: EnemyConfig, level: GameLevel) {
   const rig = buildProceduralEnemy(config, createProceduralTextureSet(1), false, false);
   try {
     if (!rig.sculpt) throw new Error('La versión para juegos solo está disponible en los Realistas V2.');
-    return await packForGame({ name: slug(config.name.split(',')[0]), root: rig.exportableGroup, meshes: rig.skinnedMeshes, bones: rig.skeleton.bones, boneInverses: rig.skeleton.boneInverses, clips: rig.animations }, level);
+    return await packForGame({ name: slug(config.name.split(',')[0]), root: rig.exportableGroup, meshes: rig.skinnedMeshes, bones: rig.skeleton.bones, boneInverses: rig.skeleton.boneInverses, clips: rig.animations, bake: true, focus: rig.parts.headGroup.getWorldPosition(new THREE.Vector3()) }, level);
   } finally { rig.dispose(); }
 }
 

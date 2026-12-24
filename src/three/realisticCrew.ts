@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { HORDE_A } from './realisticHordeA';
 import { HORDE_B } from './realisticHordeB';
+import { HORDE_E } from './realisticHordeE';
+import { HORDE_D } from './realisticHordeD';
 import { HORDE_C } from './realisticHordeC';
 import type { EnemyConfig } from '../types/enemy';
 import { Bufs, Frame, biped, buildCreature, faceHead, fur, horn, loincloth, muzzleHead, quadruped } from './realisticKit';
@@ -476,7 +478,7 @@ const abyssal: Build = (cfg, wire) => {
 const CREW: Record<string, Build> = {
   v2_minotauro_ceniza: minotaur, v2_arana_osario: spider, v2_licantropo_escarcha: werewolf, v2_gargola_catedral: gargoyle, v2_necrofago_cripta: ghoul,
   v2_cocodrilo_delta: croc, v2_behemot_blindado: rhino, v2_sabueso_infernal: hound, v2_ent_corrompido: treant, v2_horror_abisal: abyssal,
-  ...HORDE_A, ...HORDE_B, ...HORDE_C,
+  ...HORDE_A, ...HORDE_B, ...HORDE_C, ...HORDE_D, ...HORDE_E,
 };
 
 export function buildRealisticCrew(cfg: EnemyConfig, wire: boolean): RealisticSculpt | null {

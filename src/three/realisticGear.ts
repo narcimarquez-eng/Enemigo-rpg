@@ -351,15 +351,24 @@ export function limbs(b: Bufs, body: SculptedBody, d: number, o: { col: string; 
   });
 }
 /** Túnica o falda larga con pliegues y bajo rasgado. */
-export function robe(buf: PartBuffer, body: SculptedBody, f: Frame, o: { col: string; y0?: number; y1: number; flare: number; tear?: number; folds?: number; open?: number; float?: boolean; z?: number }) {
-  const list = trunk(f), y0 = o.y0 ?? 1.04, pel = body.rigid('pelvis'), op = o.open ?? 0, n = o.folds ?? 11;
+export function robe(buf: PartBuffer, body: SculptedBody, f: Frame, o: { col: string; y0?: number; y1: number; flare: number; tear?: number; folds?: number; open?: number; float?: boolean; z?: number }): (a: number, w: number, off?: number) => THREE.Vector3 {
+  const list = trunk(f), all = o.float ? list : [...list, ...f.prims.filter((p) => /^(leg|knee)/.test(p.bone) && p.reg !== 4)], y0 = o.y0 ?? 1.04, pel = body.rigid('pelvis'), op = o.open ?? 0, n = o.folds ?? 11;
   const legs = (p: THREE.Vector3): SkinPoint => { const w = o.float ? 0 : smooth(y0 - 0.1, y0 - 0.6, p.y) * 0.75 * smooth(0, 0.16, Math.abs(p.x)); return { idx: [pel.idx[0], body.rigid(p.x > 0 ? 'leg_L' : 'leg_R').idx[0], 0, 0], w: [1 - w, w, 0, 0] }; };
-  sheet(buf, 96, 16, (u, w) => {
-    const a = op + (TAU - 2 * op) * u, s = Math.sin(a), c = Math.cos(a), p = v3(castOnPrims(list, [s * 1.1, y0, c * 1.1], [-s, 0, -c])), r0 = Math.hypot(p.x, p.z) + 0.022;
-    const tear = (o.tear ?? 0) * (noise3(u * 24, 3, 1) + 0.5 * noise3(u * 70, 5, 1)), y = y0 + (o.y1 + tear - y0) * w;
-    const r = r0 + o.flare * Math.pow(w, 0.8) + Math.sin(a * n + w * 1.5) * 0.028 * w * (1 + o.flare);
-    return new THREE.Vector3(s * r, y, c * r + (o.z ?? 0) * w * w);
-  }, C(o.col), legs);
+  const memo = new Map<string, number>(), reach = (set: Prim[], a: number, y: number) => {
+    const key = `${set.length},${a.toFixed(4)},${y.toFixed(4)}`; let v = memo.get(key);
+    if (v === undefined) { const S = Math.sin(a), Q = Math.cos(a), q = castOnPrims(set, [S * 1.1, y, Q * 1.1], [-S, 0, -Q]); memo.set(key, (v = Math.hypot(q[0], q[2]))); }
+    return v;
+  };
+  // Hasta dónde llegan los muslos en cinco alturas: la tela nunca queda por debajo
+  const LV = 5, legsOut = (a: number, w: number) => { const k = Math.min(LV - 1e-4, w * LV), i = Math.floor(k), h = (l: number) => { const y = y0 + (o.y1 - y0) * (l / LV); if (!l || y < 0.3) return 0; const d = reach(all, a, y); return d < 0.6 ? d + 0.03 : 0; }; const p = h(i), q = h(i + 1); return p && q ? p + (q - p) * (k - i) : Math.max(p, q) * (p || q ? 1 : 0); };
+  const at = (a: number, w: number, extra = 0, tear = 0) => {
+    const S = Math.sin(a), Q = Math.cos(a), y = y0 + (o.y1 + tear - y0) * w;
+    let r = Math.max(reach(list, a, y0) + 0.022 + o.flare * Math.pow(w, 0.8), w > 0.04 ? legsOut(a, w) * smooth(0.04, 0.2, w) : 0);
+    r += extra + Math.sin(a * n + w * 1.5) * 0.028 * w * (1 + o.flare);
+    return new THREE.Vector3(S * r, y, Q * r + (o.z ?? 0) * w * w);
+  };
+  sheet(buf, 96, 16, (u, w) => at(op + (TAU - 2 * op) * u, w, 0, (o.tear ?? 0) * (noise3(u * 24, 3, 1) + 0.5 * noise3(u * 70, 5, 1))), C(o.col), legs);
+  return at;
 }
 /** Capa a la espalda desde los hombros. */
 export function cape(buf: PartBuffer, body: SculptedBody, o: { col: string; sh: number; y1: number; tear?: number; wide?: number; collar?: number; z?: number }) {

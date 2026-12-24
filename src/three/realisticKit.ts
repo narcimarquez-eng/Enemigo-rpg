@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import type { EnemyConfig } from '../types/enemy';
 import { C, C0, RealisticSculpt, SCULPT_BONES, VOXEL, addClaws, digits, mixInto, v3 } from './realisticSculpts';
+import { detailFor, detailTile } from './realisticDetail';
 import {
   EyeLook, FineZone, PaintInput, PartBuffer, Prim, ReliefFn, SculptedBody, SkinPoint, V3,
-  cell3, clamp01, detailNormalMap, eyeGeometry, eyeTexture, fbm3, mirrored, noise3, rng, smooth, tiledCells,
+  cell3, clamp01, eyeGeometry, eyeTexture, fbm3, mirrored, noise3, rng, smooth,
 } from './sculptCore';
 
 /**
@@ -222,7 +223,7 @@ export function muzzleHead(o: MuzzleOptions): HeadKit {
     { a: [w0 * 0.72, -0.005, L * 0.35], b: [w1 * 0.7, yM(L) + w1 * 0.62, L * 0.92], ra: w0 * 0.34, rb: w1 * 0.55, k: 0.025, bone: 'head', reg: 0 },
     { a: [e[0] + out[0] * er * 0.7, e[1], e[2] + out[2] * er * 0.7], ra: [er * 0.95, er * 0.85, er * 1.05], k: 0.016, bone: 'head', reg: 0, sub: true },
     { a: e, ra: er * 1.24, k: 0.008, bone: 'head', reg: 0 },
-    { a: [e[0] + out[0] * er * 0.95, e[1] - er * 0.05, e[2] + out[2] * er * 0.95], ra: [er * 0.98, er * 0.44, er * 0.98], rot: [0.25, Y, 0], k: 0.004, bone: 'head', reg: 3, sub: true },
+    { a: [e[0] + out[0] * er * 0.95, e[1] - er * 0.05, e[2] + out[2] * er * 0.95], ra: [er * 0.98, er * 0.39, er * 0.98], rot: [0.32, Y, 0], k: 0.004, bone: 'head', reg: 3, sub: true },
     { a: [w0 * 0.7, yM(0.03) - g - 0.02, 0.03], b: [w1 * 0.42, yM(L) - g - w1 * 0.32, L * 0.9], ra: w0 * 0.42, rb: w1 * 0.48, k: 0.025, bone: 'jaw', reg: 0 },
   ];
   const nr = o.nose === 'bull' ? 0.42 : 0.26;
@@ -242,7 +243,7 @@ export function muzzleHead(o: MuzzleOptions): HeadKit {
     finish: (b, body) => {
       const head = body.rigid('head'), jaw = body.rigid('jaw'), rd = rng(31), col = C(o.tooth ?? '#e6d9b4'), gum = C('#6d3a2a');
       const n = o.teeth.n;
-      for (const s of [1, -1])
+      if (o.teeth.len > 0.003) for (const s of [1, -1])
         for (let i = 0; i < n; i++) {
           const t = i / (n - 1), z = L * (0.34 + 0.66 * t), x = (w0 * 0.78 + (w1 * 0.62 - w0 * 0.78) * t) * (1 - 0.35 * t ** 6);
           const big = i === n - 2 ? o.teeth.fang : (i % 3 === 1 ? 1.3 : 0.8) * (0.85 + rd() * 0.3);
@@ -436,9 +437,9 @@ export function buildCreature(name: string, cfg: EnemyConfig, wireframe: boolean
   const hc = o.head.eyes.length ? (o.head.eyes.reduce((a, e) => [a[0] + e.p[0], a[1] + e.p[1], a[2] + e.p[2]], [0, 0, 0]).map((q) => q / o.head.eyes.length) as V3) : o.frame.joints.head;
   const body = new SculptedBody({
     prims: [...o.frame.prims, ...o.head.prims, ...(o.extra ?? [])], bones: SCULPT_BONES, regions: 6, voxel: vox, skinSoftness: 0.034, uvScale: 5,
-    fine: o.fine.map((f) => ({ ...f, voxel: vox * f.voxel })), relief: reliefFor(o.style, hc, o.headR),
+    fine: o.fine.map((f) => ({ ...f, voxel: vox * f.voxel })), relief: reliefFor(o.style, hc, o.headR), detail: detailFor(o.style),
   });
-  const flesh = C(o.flesh ?? '#8f3f36'), dirt = C('#241c14'), glow = C(o.glow ?? '#ff7a1a');
+  const flesh = C(o.flesh ?? '#8f3f36'), dirt = C('#241c14'), glow = C(o.glow ?? '#ff7a1a'), cold = C('#3f4a5c'), living = o.style === 'hide';
   const paint = (c: EnemyConfig) => {
     const skin = C(c.materials.primaryColor), back = C(c.materials.secondaryColor), belly = C(c.materials.underbodyColor);
     body.paint((v, out) => {
@@ -448,6 +449,14 @@ export function buildCreature(name: string, cfg: EnemyConfig, wireframe: boolean
       mixInto(out, back, v.reg[2] * 0.8 + smooth(0.25, 0.95, v.ny) * 0.35 + smooth(0.5, 0.72, m) * 0.5);
       mixInto(out, dirt, smooth(0.72, 0.9, noise3(v.x * 40, v.y * 40, v.z * 40)) * 0.35);
       mixInto(out, dirt, v.reg[4] * 0.45 + (1 - smooth(0, 0.35, v.y)) * 0.3);
+      if (living) {
+        // Piel viva: rubor donde roza el hueso, vetas azuladas y manchas de sol
+        const thin = noise3(v.x * 9, v.y * 9, v.z * 9), vein = 1 - smooth(0, 0.05, Math.abs(noise3(v.x * 8 + 3, v.y * 8, v.z * 8) - 0.5));
+        mixInto(out, flesh, smooth(0.5, 0.85, thin) * 0.16 + v.reg[4] * 0.1);
+        mixInto(out, cold, (vein * 0.22 + smooth(0.55, 0.2, thin) * 0.1) * (1 - v.reg[2]));
+        const f = cell3(v.x * 46, v.y * 46, v.z * 46);
+        if (f[2] > 0.72) mixInto(out, dirt, (1 - smooth(0.1, 0.3, f[0])) * 0.3);
+      }
       mixInto(out, flesh, v.reg[3] * 0.85);
       out.multiplyScalar((0.34 + 0.66 * v.ao) * (0.55 + 0.65 * clamp01(0.5 + v.relief * 75)));
       o.tint?.(v, out, c);
@@ -464,7 +473,7 @@ export function buildCreature(name: string, cfg: EnemyConfig, wireframe: boolean
   for (const e of o.head.eyes)
     eyes.mesh(eyeGeometry(e.r), new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(e.pitch ?? 0.04, e.yaw, 0, 'YXZ')).setPosition(...e.p), C('#ffffff'), body.rigid('head'));
 
-  const pores = detailNormalMap((u, q) => smooth(0, 0.3, tiledCells(u, q, 58)[0]) * 0.55 + smooth(0, 0.22, tiledCells(u, q, 27)[0]) * 0.8, 1.5);
+  const pores = detailTile(o.style);
   const eyeMap = eyeTexture(o.eye);
   const std = (n: string, p: THREE.MeshPhysicalMaterialParameters) => new THREE.MeshPhysicalMaterial({ name: `Mat_${name}${n}`, vertexColors: true, wireframe, ...p });
   const rough = { hide: 0.6, scales: 0.46, fur: 0.75, stone: 0.86, bark: 0.92, slick: 0.24, chitin: 0.3 }[o.style];
@@ -472,7 +481,7 @@ export function buildCreature(name: string, cfg: EnemyConfig, wireframe: boolean
   if (o.eyeGlow) { eyeMat.emissiveMap = eyeMap; eyeMat.emissive = C('#ffffff'); eyeMat.emissiveIntensity = o.eyeGlow; }
   const glowMat = std('Glow', { roughness: 0.4, emissive: glow, emissiveIntensity: 0.4 });
   const parts = [
-    { name: `${name}_Body`, geometry: body.geometry, material: std('Skin', { roughness: rough, normalMap: pores, normalScale: new THREE.Vector2(0.42, 0.42), clearcoat: o.gloss ?? 0.1, clearcoatRoughness: 0.45 }) },
+    { name: `${name}_Body`, geometry: body.geometry, material: std('Skin', { roughness: rough, normalMap: pores, normalScale: new THREE.Vector2(0.5, 0.5), clearcoat: o.gloss ?? 0.1, clearcoatRoughness: 0.45 }) },
     { name: `${name}_Eyes`, geometry: eyes.build(), material: eyeMat },
   ];
   const add = (n: string, buf: PartBuffer, material: THREE.MeshPhysicalMaterial) => { if (buf.empty) material.dispose(); else parts.push({ name: `${name}_${n}`, geometry: buf.build(), material }); };
