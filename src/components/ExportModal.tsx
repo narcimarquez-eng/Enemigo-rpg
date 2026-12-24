@@ -28,6 +28,8 @@ import {
   generateBlenderPythonScript,
   generateThreeJsModuleCode,
 } from '../three/exporters';
+import { REALISTIC_SKILLS } from '../three/sculptSkill';
+import { GameExportPanel } from './GameExportPanel';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -250,6 +252,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
           {activeFormat === 'optimization' && (
             <div className="space-y-4">
+              {config.archetype in REALISTIC_SKILLS && <GameExportPanel config={config} />}
               {/* Top Quick Explanation Banner */}
               <div className="rounded-xl border border-slate-700/80 bg-[#131824] p-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5">

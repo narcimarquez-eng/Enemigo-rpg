@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { REALISTIC_SKILLS } from '../three/sculptSkill';
+import type { RealisticV2ArchetypeId } from '../types/realisticV2';
 import {
   Box,
   Camera,
@@ -222,6 +224,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<RaceCategory | 'all'>('all');
   const [isTallDock, setIsTallDock] = useState(false);
+  const skill = REALISTIC_SKILLS[config.archetype as RealisticV2ArchetypeId];
+  const skillButton = skill ? [{ id: 'special_skill' as AnimationState, label: `★ ${skill.name}` }] : [];
 
   const threatScore = calculateThreatScore(config.stats);
   const currentIndex = ALL_ARCHETYPE_KEYS.indexOf(config.archetype);
@@ -367,6 +371,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               [
                 { id: 'idle', label: 'Reposo' },
                 { id: 'walk', label: 'Caminar' },
+                ...skillButton,
                 {
                   id: 'attack',
                   label:
@@ -1385,6 +1390,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                     [
                       { id: 'idle', label: 'Reposo' },
                       { id: 'walk', label: 'Marcha Realista' },
+                      ...skillButton,
                       {
                         id: 'attack',
                         label:

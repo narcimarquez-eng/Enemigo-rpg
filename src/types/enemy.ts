@@ -1,4 +1,5 @@
 import { DARK_FANTASY_BEAST_PRESETS, DarkFantasyArchetypeId } from './darkFantasyBeasts';
+import { REALISTIC_V2_PRESETS, RealisticV2ArchetypeId } from './realisticV2';
 import { MaterialPresetId, MATERIAL_PRESETS } from './materialPresets';
 export { type MaterialPresetId, type MaterialPresetDef, MATERIAL_PRESETS } from './materialPresets';
 
@@ -14,7 +15,8 @@ export type RaceCategory =
   | 'air_water_ice'
   | 'undead'
   | 'warcraft_legends'
-  | 'dark_fantasy_beasts';
+  | 'dark_fantasy_beasts'
+  | 'realistic_v2';
 
 export type BodyPlan =
   | 'dragon_wyvern'
@@ -300,7 +302,9 @@ export type ArchetypeId =
   | 'archer_species_14_draenei_crystal_vindicator_bow'
   | 'archer_species_15_astral_djinn_starbow'
   // 13. Veinticinco Bestias de Fantasía Oscura Cinemáticas AAA (25)
-  | DarkFantasyArchetypeId;
+  | DarkFantasyArchetypeId
+  // 14. Realistas V2: piel continua esculpida
+  | RealisticV2ArchetypeId;
 
 export type WeaponType =
   | 'feral_claws_fangs'
@@ -356,6 +360,7 @@ export type AnimationState =
   | 'stun_combo'
   | 'elemental_shot'
   | 'whirlwind_spin'
+  | 'special_skill'
   | 't_pose'
   | 'a_pose'
   | 'hit'
@@ -1208,6 +1213,7 @@ export const RACE_CATEGORY_LABELS: Record<RaceCategory, string> = {
   undead: 'No Muertos (50)',
   warcraft_legends: 'World of Warcraft (60)',
   dark_fantasy_beasts: 'Bestias Fantasía Oscura AAA 12k-18k (25)',
+  realistic_v2: 'Realistas V2 · Esculpidos (50)',
 };
 
 export const ARCHETYPE_PRESETS: Record<ArchetypeId, EnemyConfig> = {
@@ -16348,6 +16354,7 @@ export const ARCHETYPE_PRESETS: Record<ArchetypeId, EnemyConfig> = {
     },
   },
   ...DARK_FANTASY_BEAST_PRESETS,
+  ...REALISTIC_V2_PRESETS,
 };
 
 export function calculateThreatScore(stats: RpgStats): number {
