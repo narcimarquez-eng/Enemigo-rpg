@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { RealisticV2ArchetypeId } from '../types/realisticV2';
 import type { BuiltEnemyRig } from './enemyBuilder';
+import { HORDE_SKILLS } from './hordeSkills';
 import { SkillPose, SkillSpec, skillPhase } from './skillFx';
 
 const damp = THREE.MathUtils.damp;
@@ -156,4 +157,5 @@ export const REALISTIC_SKILLS: Record<RealisticV2ArchetypeId, SkillSpec> = {
       { k: 'disc', t: [0.42, 1], c: '#1a6a7a', r: 1.7, h: 4.6, art: 'pool' },
     ],
   },
+  ...HORDE_SKILLS,
 };

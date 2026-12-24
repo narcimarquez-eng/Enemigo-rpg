@@ -29,6 +29,7 @@ export interface Bufs {
   /** Interior de la boca. */ maw: PartBuffer;
   /** Lengua, membranas húmedas. */ wet: PartBuffer;
   /** Luz propia. */ glow: PartBuffer;
+  /** Acero, bronce, oro. */ metal: PartBuffer;
 }
 
 const mul = (r: number | V3, s: number): number | V3 => (typeof r === 'number' ? r * s : [r[0] * s, r[1] * s, r[2] * s]);
@@ -281,6 +282,7 @@ export function faceHead(o: FaceOptions): HeadKit {
     { a: [0.1 * J, -0.01, 0.03], b: [0.05 * J, -0.09, 0.155], ra: 0.042, rb: 0.036, k: 0.035, bone: 'jaw', reg: 0 },
   ];
   if (G > 0) side.push({ a: [0.105, -0.035, 0.11], ra: [0.035, 0.045 * G + 0.01, 0.055], k: 0.035, bone: 'head', reg: 0, sub: true });
+  if (J > 1.2) side.push({ a: [0.088, -0.035, 0.09], ra: [0.045, 0.055, 0.07], k: 0.03, bone: 'head', reg: 0 });
   if (o.ears === 'long')
     side.push({ a: [0.12, 0.06, -0.01], b: [0.29, 0.13, -0.09], ra: 0.034, rb: 0.007, k: 0.02, bone: 'head', reg: 0 });
   if (o.ears === 'bat')
@@ -454,7 +456,7 @@ export function buildCreature(name: string, cfg: EnemyConfig, wireframe: boolean
   };
   paint(cfg);
 
-  const b: Bufs = { ivory: new PartBuffer(), soft: new PartBuffer(), maw: new PartBuffer(), wet: new PartBuffer(), glow: new PartBuffer() };
+  const b: Bufs = { ivory: new PartBuffer(), soft: new PartBuffer(), maw: new PartBuffer(), wet: new PartBuffer(), glow: new PartBuffer(), metal: new PartBuffer() };
   addClaws(b.ivory, body, o.frame.claws, 0.014, C(o.nails[0]), C(o.nails[1]));
   o.head.finish(b, body);
   o.parts?.(b, body, tier);
@@ -479,5 +481,6 @@ export function buildCreature(name: string, cfg: EnemyConfig, wireframe: boolean
   add('Maw', b.maw, std('Maw', { roughness: 1, envMapIntensity: 0.15 }));
   add('Wet', b.wet, std('Wet', { roughness: 0.25, clearcoat: 0.9, side: THREE.DoubleSide }));
   add('Glow', b.glow, glowMat);
+  add('Metal', b.metal, std('Metal', { roughness: 0.36, metalness: 0.82, side: THREE.DoubleSide }));
   return { parts, joints: o.frame.joints, bind: o.frame.bind, repaint: paint, textures: [pores, eyeMap] };
 }

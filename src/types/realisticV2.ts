@@ -1,10 +1,12 @@
 import type { EnemyConfig } from './enemy';
 import { MATERIAL_PRESETS } from './materialPresets';
+import { REALISTIC_HORDE_IDS, RealisticHordeId, hordeSheet } from './realisticHorde';
 
 export type RealisticV2ArchetypeId =
   | 'v2_ogro_carronero' | 'v2_varano_acorazado' | 'v2_minotauro_ceniza' | 'v2_arana_osario'
   | 'v2_licantropo_escarcha' | 'v2_gargola_catedral' | 'v2_necrofago_cripta' | 'v2_cocodrilo_delta'
-  | 'v2_behemot_blindado' | 'v2_sabueso_infernal' | 'v2_ent_corrompido' | 'v2_horror_abisal';
+  | 'v2_behemot_blindado' | 'v2_sabueso_infernal' | 'v2_ent_corrompido' | 'v2_horror_abisal'
+  | RealisticHordeId;
 
 interface CrewSheet {
   n: number; name: string; title: string; quad?: boolean;
@@ -147,4 +149,5 @@ export const REALISTIC_V2_PRESETS: Record<RealisticV2ArchetypeId, EnemyConfig> =
     colors: ['#24505a', '#12303c', '#8fb0a4'], glow: '#48f5e0', skin: 'arcane_crystal', anatomy: 'Scaled',
     stats: { level: 49, tier: 'Raid Boss', element: 'Abisal', aiBehavior: 'Arcane Artillery', hp: 69000, attack: 1350, defense: 880, speed: 118, critChance: 24, aggroRadius: 22, attackRange: 4.0, xpReward: 27200, lootTags: ['Señuelo de Nerthul', 'Diente de Cristal', 'Aleta Luminosa'] },
   }),
+  ...(Object.fromEntries(REALISTIC_HORDE_IDS.map((id) => [id, crew(id, hordeSheet(id))])) as Record<RealisticHordeId, EnemyConfig>),
 };
