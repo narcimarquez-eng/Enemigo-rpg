@@ -20,6 +20,10 @@ export interface Prim {
   bone: string;
   reg: number; // zona de color
   sub?: boolean; // resta en vez de sumar
+  form?: 'box' | 'cyl'; // caja o cilindro vertical de semiejes `ra`, en vez de elipsoide
+  round?: number; // radio de los cantos de la caja o el cilindro
+  taper?: number; // cuánto se estrecha hacia arriba (0 = recto); negativo, hacia abajo
+  bulge?: number; // panza a media altura, como un barril
 }
 
 interface CompiledPrim {
@@ -33,6 +37,7 @@ interface CompiledPrim {
   bone: number;
   reg: number;
   sub: boolean;
+  form: 0 | 1 | 2; round: number; taper: number; bulge: number;
 }
 
 export interface FineZone {
@@ -164,6 +169,16 @@ function primDist(p: CompiledPrim, x: number, y: number, z: number): number {
       const tz = m[6] * dx + m[7] * dy + m[8] * dz;
       dx = tx; dy = ty; dz = tz;
     }
+    if (p.form) {
+      const h = Math.max(-1, Math.min(1, dy / p.r1)), w = 1 - p.taper * h + p.bulge * (1 - h * h), q = p.round;
+      const ey = Math.abs(dy) - p.r1 + q;
+      if (p.form === 2) {
+        const e = p.r2 / p.r0, er = Math.hypot(dx, dz / e) - p.r0 * w + q;
+        return Math.min(Math.max(er, ey), 0) + Math.hypot(Math.max(er, 0), Math.max(ey, 0)) - q;
+      }
+      const ex = Math.abs(dx) - p.r0 * w + q, ez = Math.abs(dz) - p.r2 * w + q;
+      return Math.min(Math.max(ex, ey, ez), 0) + Math.hypot(Math.max(ex, 0), Math.max(ey, 0), Math.max(ez, 0)) - q;
+    }
     const ux = dx / p.r0, uy = dy / p.r1, uz = dz / p.r2;
     const k0 = Math.sqrt(ux * ux + uy * uy + uz * uz);
     if (k0 < 1e-4) return -Math.min(p.r0, p.r1, p.r2);
@@ -230,6 +245,7 @@ function compilePrim(p: Prim, bone: number): CompiledPrim {
     r0: r[0], r1: ell ? r[1] : p.rb ?? r[0], r2: r[2],
     inv: 1 / Math.max(1e-9, b[0] * b[0] + b[1] * b[1] + b[2] * b[2]),
     m, k: p.k, bone, reg: p.reg, sub: !!p.sub,
+    form: p.form === 'box' ? 1 : p.form === 'cyl' ? 2 : 0, round: p.round ?? 0.05, taper: p.taper ?? 0, bulge: p.bulge ?? 0,
   };
 }
 
@@ -429,7 +445,7 @@ export class SculptedBody {
     const lo = [9, 9, 9], hi = [-9, -9, -9];
     for (const p of this.prims) {
       if (p.sub) continue;
-      const r = p.ell ? Math.max(p.r0, p.r1, p.r2) : Math.max(p.r0, p.r1);
+      const r = p.form ? Math.hypot(p.r0, p.r1, p.r2) * (1 + Math.abs(p.taper) + p.bulge) : p.ell ? Math.max(p.r0, p.r1, p.r2) : Math.max(p.r0, p.r1);
       const A = [p.ax, p.ay, p.az], B = [p.ax + p.bx, p.ay + p.by, p.az + p.bz];
       for (let i = 0; i < 3; i++) {
         lo[i] = Math.min(lo[i], A[i] - r, B[i] - r);
