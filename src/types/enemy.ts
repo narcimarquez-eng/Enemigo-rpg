@@ -16370,3 +16370,8 @@ export function calculateThreatScore(stats: RpgStats): number {
   const edps = stats.attack * (1 + (stats.critChance / 100) * 0.75) * (stats.speed / 100);
   return Math.round(((ehp * 0.08 + edps * 1.4) * tierMult) / 10);
 }
+
+/** Lo que enseña la app: solo los Realistas V2. Los demás siguen en ARCHETYPE_PRESETS para abrir fichas JSON antiguas. */
+export const VISIBLE_ARCHETYPES = (Object.keys(ARCHETYPE_PRESETS) as ArchetypeId[]).filter(
+  (id) => ARCHETYPE_PRESETS[id].raceCategory === 'realistic_v2'
+);

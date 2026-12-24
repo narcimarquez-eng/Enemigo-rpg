@@ -5,8 +5,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import {
   ARCHETYPE_PRESETS,
+  VISIBLE_ARCHETYPES,
   AnimationState,
-  ArchetypeId,
   AuraParticleEffectId,
   CameraPresetId,
   DorsalType,
@@ -36,12 +36,9 @@ import {
 import { exportEnemyToGLB, exportEnemyToHTML } from './three/exporters';
 import {
   DEFAULT_SIMPLE_PROCEDURAL_OPTIONS,
-  SimpleProceduralOptions,
-  buildSimpleProceduralEnemy,
 } from './three/simpleProceduralBuilder';
 import { BottomControlDock, DockTabId } from './components/BottomControlDock';
 import { ExportModal } from './components/ExportModal';
-import { SimpleProceduralModal } from './components/SimpleProceduralModal';
 
 const CAMERA_PRESET_TARGETS: Record<
   CameraPresetId,
@@ -116,7 +113,7 @@ const LIGHTING_THEMES: Record<
 
 export default function App() {
   const [config, setConfig] = useState<EnemyConfig>(() =>
-    structuredClone(ARCHETYPE_PRESETS.elder_dragon)
+    structuredClone(ARCHETYPE_PRESETS[VISIBLE_ARCHETYPES[0]])
   );
   const [activeTab, setActiveTab] = useState<DockTabId>('catalog');
   const [isDockCollapsed, setIsDockCollapsed] = useState(false);
@@ -130,11 +127,6 @@ export default function App() {
   const [autoRotate, setAutoRotate] = useState(false);
   const [auraParticleMode, setAuraParticleMode] = useState<AuraParticleEffectId>('arcane_sparks');
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const [isSimpleModalOpen, setIsSimpleModalOpen] = useState(false);
-  const [isSimpleProceduralMode, setIsSimpleProceduralMode] = useState(false);
-  const [simpleProceduralOptions, setSimpleProceduralOptions] = useState<SimpleProceduralOptions>(
-    DEFAULT_SIMPLE_PROCEDURAL_OPTIONS
-  );
   const [exportStatusMessage, setExportStatusMessage] = useState<string | null>(null);
   const [inspectedPart, setInspectedPart] = useState<PartInspectionInfo | null>(null);
   const [webglLost, setWebglLost] = useState(false);
@@ -571,8 +563,6 @@ export default function App() {
     offhand: config.offhand,
     dorsal: config.dorsal,
     morphology: config.morphology,
-    isSimpleProceduralMode,
-    simpleProceduralOptions,
   });
 
   // Rebuild Procedural Enemy Mesh ONLY when structural/morphological signature changes
@@ -587,20 +577,7 @@ export default function App() {
       rigRef.current.dispose();
     }
 
-    const newRig = isSimpleProceduralMode
-      ? buildSimpleProceduralEnemy(
-          config,
-          textures,
-          isSoftwareGlRef.current,
-          wireframe,
-          simpleProceduralOptions
-        )
-      : buildProceduralEnemy(
-          config,
-          textures,
-          isSoftwareGlRef.current,
-          wireframe
-        );
+    const newRig = buildProceduralEnemy(config, textures, isSoftwareGlRef.current, wireframe);
     newRig.rootGroup.rotation.y = prevRotationY;
     newRig.hitboxGroup.visible = showHitboxes;
     scene.add(newRig.rootGroup);
@@ -656,7 +633,7 @@ export default function App() {
 
   // Anatomically Coherent Procedural Randomizer (Zero missing fields or NaN values)
   const handleRandomize = useCallback(() => {
-    const archetypes = Object.keys(ARCHETYPE_PRESETS) as ArchetypeId[];
+    const archetypes = VISIBLE_ARCHETYPES;
     const matKeys = Object.keys(MATERIAL_PRESETS) as MaterialPresetId[];
 
     const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
@@ -956,7 +933,7 @@ export default function App() {
               activeTab === 'catalog' ? 'text-amber-400 underline underline-offset-4' : ''
             }`}
           >
-            Personajes ({Object.keys(ARCHETYPE_PRESETS).length})
+            Personajes ({VISIBLE_ARCHETYPES.length})
           </button>
           <button
             onClick={() => {
@@ -991,19 +968,6 @@ export default function App() {
           >
             Cinemática
           </button>
-          <button
-            onClick={() => {
-              setIsSimpleProceduralMode(true);
-              setIsSimpleModalOpen(true);
-            }}
-            className={`hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer font-bold ${
-              isSimpleProceduralMode
-                ? 'text-emerald-400 underline underline-offset-4'
-                : 'text-emerald-300/90'
-            }`}
-          >
-            Monstruos Simples (Código Procedural)
-          </button>
         </nav>
 
         {/* Zone 3: Primary Actions */}
@@ -1015,8 +979,8 @@ export default function App() {
                   {
                     tipo: 'enemigo-disenado',
                     config,
-                    modoProceduralSimple: isSimpleProceduralMode,
-                    simpleProceduralOptions,
+                    modoProceduralSimple: false,
+                    simpleProceduralOptions: DEFAULT_SIMPLE_PROCEDURAL_OPTIONS,
                   },
                   window.location.origin
                 )
@@ -1027,16 +991,6 @@ export default function App() {
               Usar en el mundo
             </button>
           )}
-          <button
-            onClick={() => {
-              setIsSimpleProceduralMode(true);
-              setIsSimpleModalOpen(true);
-            }}
-            className="px-3 sm:px-3.5 py-2 text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Abrir el nuevo menú de Monstruos Simples (Copia para Código Procedural)"
-          >
-            Monstruos Simples (Procedural)
-          </button>
           <button
             onClick={() => setIsExportModalOpen(true)}
             className="px-3 sm:px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-500 hover:bg-amber-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -1062,9 +1016,7 @@ export default function App() {
           <span>{config.title}</span>
           <span aria-hidden="true">·</span>
           <span className="text-sky-300 font-semibold uppercase">
-            {isSimpleProceduralMode
-              ? `Copia Simple (${simpleProceduralOptions.tier})`
-              : `Opt: ${getEffectiveMeshDensity(config)}`}
+            Opt: {getEffectiveMeshDensity(config)}
           </span>
           <span aria-hidden="true">·</span>
           <span className="text-emerald-300 font-semibold">
@@ -1133,12 +1085,6 @@ export default function App() {
         onRandomize={handleRandomize}
         onQuickExportGLB={() => setIsExportModalOpen(true)}
         onOpenExportModal={() => setIsExportModalOpen(true)}
-        isSimpleProceduralMode={isSimpleProceduralMode}
-        onToggleSimpleProceduralMode={() => setIsSimpleProceduralMode((prev) => !prev)}
-        onOpenSimpleProceduralModal={() => {
-          setIsSimpleProceduralMode(true);
-          setIsSimpleModalOpen(true);
-        }}
         inspectedPart={inspectedPart}
       />
 
@@ -1154,50 +1100,6 @@ export default function App() {
         onImportConfig={(imported) => setConfig(imported)}
         exportStatusMessage={exportStatusMessage}
         measuredSizesByTier={measuredSizesByTier}
-      />
-
-      {/* 6. New Menu: Alternative Simple Monsters for Fast Procedural Enemy Creation */}
-      <SimpleProceduralModal
-        isOpen={isSimpleModalOpen}
-        onClose={() => setIsSimpleModalOpen(false)}
-        config={config}
-        onSelectArchetype={(archId) => setConfig(structuredClone(ARCHETYPE_PRESETS[archId]))}
-        isSimpleModeActive={isSimpleProceduralMode}
-        onToggleSimpleMode={(active) => setIsSimpleProceduralMode(active)}
-        simpleOptions={simpleProceduralOptions}
-        onChangeSimpleOptions={setSimpleProceduralOptions}
-        metrics={meshMetrics}
-        onExportSimpleGLB={async () => {
-          if (!texturesRef.current) return;
-          const simpleRig = buildSimpleProceduralEnemy(
-            config,
-            texturesRef.current,
-            false,
-            false,
-            simpleProceduralOptions
-          );
-          try {
-            await exportEnemyToGLB(simpleRig, config, true, auraParticleMode);
-          } finally {
-            simpleRig.dispose();
-          }
-        }}
-        onExportSimpleHTML={async () => {
-          if (!texturesRef.current) return;
-          const simpleRig = buildSimpleProceduralEnemy(
-            config,
-            texturesRef.current,
-            false,
-            false,
-            simpleProceduralOptions
-          );
-          try {
-            await exportEnemyToHTML(simpleRig, config, auraParticleMode);
-          } finally {
-            simpleRig.dispose();
-          }
-        }}
-        exportStatusMessage={exportStatusMessage}
       />
     </div>
   );

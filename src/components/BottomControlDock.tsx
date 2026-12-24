@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import {
   ARCHETYPE_PRESETS,
+  VISIBLE_ARCHETYPES,
   AiBehaviorType,
   AnimationState,
   ArchetypeAnatomyCategory,
@@ -47,8 +48,6 @@ import {
   OPTIMIZATION_TIERS,
   OffhandType,
   PartInspectionInfo,
-  RACE_CATEGORY_LABELS,
-  RaceCategory,
   TexturePatternId,
   WeaponType,
   calculateThreatScore,
@@ -61,7 +60,6 @@ import {
   getEffectiveTexturePattern,
   getEffectiveWeapon,
   isAnimalEnemy,
-  isUndeadArchetype,
 } from '../types/enemy';
 
 export type DockTabId = 'catalog' | 'anatomy' | 'equipment' | 'scene' | 'rpg';
@@ -94,13 +92,10 @@ interface BottomControlDockProps {
   onRandomize: () => void;
   onQuickExportGLB: () => void;
   onOpenExportModal: () => void;
-  isSimpleProceduralMode: boolean;
-  onToggleSimpleProceduralMode: () => void;
-  onOpenSimpleProceduralModal: () => void;
   inspectedPart: PartInspectionInfo | null;
 }
 
-const ALL_ARCHETYPE_KEYS = Object.keys(ARCHETYPE_PRESETS) as ArchetypeId[];
+const ALL_ARCHETYPE_KEYS = VISIBLE_ARCHETYPES;
 
 const BODY_PLAN_OPTIONS: Array<{ id: BodyPlan; label: string }> = [
   { id: 'dragon_wyvern', label: 'Dragón / Wyvern Alado' },
@@ -217,12 +212,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   onRandomize,
   onQuickExportGLB,
   onOpenExportModal,
-  isSimpleProceduralMode,
-  onToggleSimpleProceduralMode,
-  onOpenSimpleProceduralModal,
   inspectedPart,
 }) => {
-  const [selectedCategory, setSelectedCategory] = useState<RaceCategory | 'all'>('all');
   const [isTallDock, setIsTallDock] = useState(false);
   const skill = REALISTIC_SKILLS[config.archetype as RealisticV2ArchetypeId];
   const skillButton = skill ? [{ id: 'special_skill' as AnimationState, label: `★ ${skill.name}` }] : [];
@@ -236,15 +227,6 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
     const nextKey = ALL_ARCHETYPE_KEYS[nextIdx];
     onChangeConfig(() => structuredClone(ARCHETYPE_PRESETS[nextKey]));
   };
-
-  const filteredArchetypes = ALL_ARCHETYPE_KEYS.filter((archId) => {
-    if (selectedCategory === 'all') return true;
-    const preset = ARCHETYPE_PRESETS[archId];
-    if (selectedCategory === 'undead') {
-      return preset.raceCategory === 'undead' || isUndeadArchetype(preset);
-    }
-    return preset.raceCategory === selectedCategory;
-  });
 
   return (
     <div className="fixed inset-x-0 bottom-3 z-30 mx-auto w-[min(1080px,95vw)] pointer-events-auto">
@@ -269,20 +251,10 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
             aria-label="Seleccionar personaje"
             className="bg-[#1b2336] border border-slate-600 hover:border-amber-400 rounded-md px-2.5 py-1 text-xs sm:text-sm font-bold text-amber-400 focus:outline-none focus:border-amber-400 cursor-pointer"
           >
-            {(Object.keys(RACE_CATEGORY_LABELS) as RaceCategory[]).map((cat) => (
-              <optgroup key={cat} label={RACE_CATEGORY_LABELS[cat]}>
-                {ALL_ARCHETYPE_KEYS.filter(
-                  (k) => ARCHETYPE_PRESETS[k].raceCategory === cat
-                ).map((archKey) => {
-                  const p = ARCHETYPE_PRESETS[archKey];
-                  const idx = ALL_ARCHETYPE_KEYS.indexOf(archKey) + 1;
-                  return (
-                    <option key={archKey} value={archKey}>
-                      {idx}. {p.name} — {p.title}
-                    </option>
-                  );
-                })}
-              </optgroup>
+            {ALL_ARCHETYPE_KEYS.map((archKey, idx) => (
+              <option key={archKey} value={archKey}>
+                {idx + 1}. {ARCHETYPE_PRESETS[archKey].name} — {ARCHETYPE_PRESETS[archKey].title}
+              </option>
             ))}
           </select>
 
@@ -341,29 +313,6 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 </button>
               );
             })}
-          </div>
-
-          {/* Quick Toggle & Menu for Alternative Simple Procedural Copy */}
-          <div className="flex items-center gap-1 bg-[#111622] border border-emerald-500/50 rounded-lg p-1 shadow-xl">
-            <button
-              onClick={onToggleSimpleProceduralMode}
-              className={`px-2 py-1 text-[11px] font-bold rounded transition-colors whitespace-nowrap cursor-pointer ${
-                isSimpleProceduralMode
-                  ? 'bg-emerald-400 text-slate-950'
-                  : 'text-emerald-300 hover:bg-slate-800'
-              }`}
-              title="Alternar entre el Modelo Esculpido y la Versión Alternativa Más Simple (Copia para Código Procedural)"
-            >
-              {isSimpleProceduralMode ? 'Copia Simple: ON' : 'Copia Simple: OFF'}
-            </button>
-            <button
-              onClick={onOpenSimpleProceduralModal}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded transition-colors whitespace-nowrap cursor-pointer"
-              title="Abrir Menú de Monstruos Simples y Código Procedural Optimizado"
-            >
-              <Code2 className="w-3.5 h-3.5" />
-              Menú Procedural
-            </button>
           </div>
 
           <div className="flex items-center gap-1 bg-[#111622] border border-slate-600/90 rounded-lg p-1 shadow-xl">
@@ -529,19 +478,6 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               <Shield className="w-4 h-4" />
               5. Stats RPG ({threatScore})
             </button>
-
-            <button
-              onClick={onOpenSimpleProceduralModal}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isSimpleProceduralMode
-                  ? 'bg-emerald-400 text-slate-950 shadow-md'
-                  : 'bg-emerald-950/60 text-emerald-300 border border-emerald-500/50 hover:bg-emerald-900/60'
-              }`}
-              title="Abrir versión alternativa más simple de los monstruos (Copia para Código Procedural)"
-            >
-              <Code2 className="w-4 h-4" />
-              6. Monstruos Simples (Código Procedural)
-            </button>
           </div>
 
           {/* Right Action Controls */}
@@ -593,42 +529,9 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
           {/* TAB 1: CATÁLOGO DE PERSONAJES EN CUADRÍCULA VISIBLE */}
           {activeTab === 'catalog' && (
             <div className="space-y-3">
-              {/* Category Filter Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700/80">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    onClick={() => setSelectedCategory('all')}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      selectedCategory === 'all'
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'bg-[#171f30] text-slate-200 border border-slate-700 hover:border-slate-500'
-                    }`}
-                  >
-                    Todos ({ALL_ARCHETYPE_KEYS.length})
-                  </button>
-                  {(Object.keys(RACE_CATEGORY_LABELS) as RaceCategory[]).map((cat) => (
-                    <button
-                      key={cat}
-                      onClick={() => setSelectedCategory(cat)}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        selectedCategory === cat
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'bg-[#171f30] text-slate-200 border border-slate-700 hover:border-slate-500'
-                      }`}
-                    >
-                      {RACE_CATEGORY_LABELS[cat]}
-                    </button>
-                  ))}
-                </div>
-
-                <span className="text-xs text-slate-300">
-                  Haz clic en cualquier tarjeta para cargar el personaje al instante:
-                </span>
-              </div>
-
               {/* Multi-column Visible Grid of Characters */}
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
-                {filteredArchetypes.map((archId) => {
+                {ALL_ARCHETYPE_KEYS.map((archId) => {
                   const preset = ARCHETYPE_PRESETS[archId];
                   const isSelected = config.archetype === archId;
                   return (
