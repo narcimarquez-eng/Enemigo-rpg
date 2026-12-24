@@ -25,6 +25,7 @@ import {
   evaluateDragonScaleUVField,
   getDragonScaleCellHash,
 } from './proceduralTextures';
+import { applyRealisticSculpt } from './sculptedRig';
 
 // Pre-allocated scratch helpers for zero-GC in the animation loop
 const _targetPos = new THREE.Vector3();
@@ -144,6 +145,8 @@ export interface BuiltEnemyRig {
     boneCount?: number;
     clipCount?: number;
   };
+  /** Solo enemigos V2: repinta la piel esculpida cuando cambia la paleta. */
+  sculpt?: { repaint: (config: EnemyConfig) => void; materials: THREE.MeshStandardMaterial[] };
   dispose: () => void;
 }
 
@@ -1827,6 +1830,11 @@ export function updateEnemyMaterialsInPlace(
   slashTrailMat.wireframe = wireframe;
 
   applySurfaceTexturesToMaterials(rig.materials, config, textures);
+
+  if (rig.sculpt) {
+    rig.sculpt.repaint(config);
+    for (const m of rig.sculpt.materials) m.wireframe = wireframe;
+  }
 
   rig.exportableGroup.userData.name = config.name;
   rig.exportableGroup.userData.title = config.title;
@@ -10044,11 +10052,14 @@ export function buildProceduralEnemy(
     },
   };
 
+  // Enemigos V2: sustituye el cuerpo por la escultura de piel continua antes de hornear los clips
+  applyRealisticSculpt(builtRig, config, wireframe);
+
   // Bake 6 GLTF 2.0 Compliant Skeletal AnimationClips (Idle, Walk, Attack, JumpBite, Hit, Death)
   builtRig.animations = bakeEnemyAnimationClips(builtRig, tierSpec.animStepMult);
   exportableGroup.animations = builtRig.animations;
   exportableGroup.userData.skeletalRig = {
-    unifiedSkinnedMeshes: skinnedMeshes.length,
+    unifiedSkinnedMeshes: builtRig.skinnedMeshes.length,
     boneCount: bones.length,
     embeddedAnimations: builtRig.animations.map((a) => a.name),
   };
@@ -10396,7 +10407,7 @@ export function updateEnemyAnimation(
   }
 
   // Toggle between Unified Continuous SkinnedMesh (normal view) and Discrete Sub-Meshes (Exploded View > 0.02)
-  const isExploded = explodedAmount > 0.02;
+  const isExploded = explodedAmount > 0.02 && !rig.sculpt; // la piel V2 es de una pieza: no se despieza
   if (rig.skinnedMeshGroup.visible === isExploded) {
     rig.skinnedMeshGroup.visible = !isExploded;
     for (let i = 0; i < rig.explodedSourceMeshes.length; i++) {
@@ -10503,7 +10514,13 @@ export function updateEnemyAnimation(
     rig.rootBone.position.z = THREE.MathUtils.damp(rig.rootBone.position.z, 0, dampLambda, delta);
     headGroup.rotation.z = THREE.MathUtils.damp(headGroup.rotation.z, 0, dampLambda, delta);
   }
-  if (animState !== 'walk' && animState !== 'whirlwind_spin' && animState !== 't_pose' && animState !== 'a_pose') {
+  if (
+    animState !== 'walk' &&
+    animState !== 'whirlwind_spin' &&
+    animState !== 't_pose' &&
+    animState !== 'a_pose' &&
+    !(animState === 'death' && rig.sculpt)
+  ) {
     pelvisGroup.rotation.y = THREE.MathUtils.damp(pelvisGroup.rotation.y, 0, dampLambda, delta);
     pelvisGroup.rotation.z = THREE.MathUtils.damp(pelvisGroup.rotation.z, 0, dampLambda, delta);
     torsoGroup.rotation.y = THREE.MathUtils.damp(torsoGroup.rotation.y, 0, dampLambda, delta);
@@ -11721,6 +11738,26 @@ export function updateEnemyAnimation(
     rightLegGroup.rotation.x = THREE.MathUtils.damp(rightLegGroup.rotation.x, 0.26, 14, delta);
     leftKneeGroup.rotation.x = THREE.MathUtils.damp(leftKneeGroup.rotation.x, 0.48, 14, delta);
     rightKneeGroup.rotation.x = THREE.MathUtils.damp(rightKneeGroup.rotation.x, 0.42, 14, delta);
+  } else if (animState === 'death' && rig.sculpt) {
+    // Enemigos V2: cuerpo de una pieza que se desploma entero (de costado los cuadrúpedos, de bruces los bípedos)
+    const fall = (v: number, goal: number) => THREE.MathUtils.damp(v, goal, 4.5, delta);
+    breathConeMesh.scale.setScalar(0.0001);
+    slashTrailMesh.scale.setScalar(0.0001);
+    _pelvisAnimOffset.y = -0.7;
+    _pelvisAnimOffset.z = isQuadruped ? 0 : -0.45;
+    pelvisGroup.rotation.z = fall(pelvisGroup.rotation.z, isQuadruped ? 1.42 : 0.08);
+    pelvisGroup.rotation.x = fall(pelvisGroup.rotation.x, isQuadruped ? 0 : 1.45);
+    torsoGroup.rotation.x = fall(torsoGroup.rotation.x, isQuadruped ? 0.08 : 0);
+    headGroup.rotation.x = fall(headGroup.rotation.x, isQuadruped ? 0.25 : -0.55);
+    jawGroup.rotation.x = fall(jawGroup.rotation.x, 0.35);
+    rightArmGroup.rotation.x = fall(rightArmGroup.rotation.x, isQuadruped ? -0.45 : -2.5);
+    leftArmGroup.rotation.x = fall(leftArmGroup.rotation.x, isQuadruped ? 0.2 : -0.1);
+    rightElbowGroup.rotation.x = fall(rightElbowGroup.rotation.x, isQuadruped ? -0.5 : -0.1);
+    leftElbowGroup.rotation.x = fall(leftElbowGroup.rotation.x, isQuadruped ? -0.3 : 0);
+    leftLegGroup.rotation.x = fall(leftLegGroup.rotation.x, isQuadruped ? -0.3 : 0.05);
+    rightLegGroup.rotation.x = fall(rightLegGroup.rotation.x, isQuadruped ? 0.25 : -0.1);
+    leftKneeGroup.rotation.x = fall(leftKneeGroup.rotation.x, isQuadruped ? 0.5 : 0.1);
+    rightKneeGroup.rotation.x = fall(rightKneeGroup.rotation.x, isQuadruped ? 0.3 : 0.25);
   } else if (animState === 'death') {
     breathConeMesh.scale.setScalar(0.0001);
     slashTrailMesh.scale.setScalar(0.0001);
