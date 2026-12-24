@@ -10109,7 +10109,8 @@ export function resetRigToBindPose(rig: BuiltEnemyRig) {
 }
 
 /**
- * Bakes 6 standard THREE.AnimationClip tracks ('Idle', 'Walk', 'Attack', 'JumpBite', 'Hit', 'Death')
+ * Bakes the standard THREE.AnimationClip tracks ('Idle', 'Walk', 'Attack', 'JumpBite', 'Hit', 'Death';
+ * V2 sculpts add 'StunCombo', 'Whirlwind' and 'SpecialSkill')
  * using QuaternionKeyframeTrack and VectorKeyframeTrack so GLTFExporter embeds them directly inside .GLB
  * (including the Weapon Slash Trail Arc, Elemental Breath Cone, and Arrow Projectile tracks!).
  */
@@ -10129,6 +10130,12 @@ function bakeEnemyAnimationClips(rig: BuiltEnemyRig, stepMult = 1.0): THREE.Anim
     { name: 'Hit', state: 'hit', duration: 0.75, steps: scaleSteps(16), loopSeamless: false },
     { name: 'Death', state: 'death', duration: 1.5, steps: scaleSteps(22), loopSeamless: false },
   ];
+  if (rig.sculpt) {
+    specs.push(
+      { name: 'StunCombo', state: 'stun_combo', duration: 2.3, steps: scaleSteps(30), loopSeamless: true },
+      { name: 'Whirlwind', state: 'whirlwind_spin', duration: 1.7, steps: scaleSteps(30), loopSeamless: true }
+    );
+  }
   if (rig.skill) specs.push({ name: 'SpecialSkill', state: 'special_skill', duration: rig.skill.fx.spec.seconds, steps: scaleSteps(36), loopSeamless: false });
 
   const bones = rig.skeleton.bones;
