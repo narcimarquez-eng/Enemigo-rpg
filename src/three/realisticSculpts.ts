@@ -8,7 +8,7 @@ import {
 /** Huesos que usa la escultura; se corresponden 1 a 1 con las partes del rig de AetherForge. */
 export const SCULPT_BONES = [
   'pelvis', 'torso', 'neck', 'head', 'jaw', 'tail', 'tailTip',
-  'arm_L', 'elbow_L', 'arm_R', 'elbow_R', 'leg_L', 'knee_L', 'leg_R', 'knee_R',
+  'arm_L', 'elbow_L', 'arm_R', 'elbow_R', 'leg_L', 'knee_L', 'leg_R', 'knee_R', 'wing_L', 'wing_R',
 ];
 
 export interface SculptPart {
@@ -27,19 +27,19 @@ export interface RealisticSculpt {
   textures: THREE.Texture[];
 }
 
-const VOXEL = { completo: 0.0085, high: 0.0135, medium: 0.019, low: 0.026, minimum: 0.038 } as const;
-const C0 = new THREE.Color(0.006, 0.002, 0.002);
-const v3 = (p: V3) => new THREE.Vector3(...p);
-const C = (hex: string) => new THREE.Color(hex);
+export const VOXEL = { completo: 0.0085, high: 0.0135, medium: 0.019, low: 0.026, minimum: 0.038 } as const;
+export const C0 = new THREE.Color(0.006, 0.002, 0.002);
+export const v3 = (p: V3) => new THREE.Vector3(...p);
+export const C = (hex: string) => new THREE.Color(hex);
 
-function mixInto(out: THREE.Color, c: THREE.Color, t: number) {
+export function mixInto(out: THREE.Color, c: THREE.Color, t: number) {
   out.lerp(c, clamp01(t));
 }
 
-interface Digit { pts: V3[]; r: number; claw: number }
+export interface Digit { pts: V3[]; r: number; claw: number }
 
 /** Dedos de mano o pie: falanges con nudillos y su garra. */
-function digits(list: Digit[], bone: string, reg: number, claws: Array<{ a: V3; b: V3; r: number; bone: string }>): Prim[] {
+export function digits(list: Digit[], bone: string, reg: number, claws: Array<{ a: V3; b: V3; r: number; bone: string }>): Prim[] {
   const out: Prim[] = [];
   for (const d of list) {
     const n = d.pts.length - 1;
@@ -56,7 +56,7 @@ function digits(list: Digit[], bone: string, reg: number, claws: Array<{ a: V3; 
   return out;
 }
 
-function addClaws(buf: PartBuffer, body: SculptedBody, claws: Array<{ a: V3; b: V3; r: number; bone: string }>, droop: number, root: THREE.Color, tip: THREE.Color) {
+export function addClaws(buf: PartBuffer, body: SculptedBody, claws: Array<{ a: V3; b: V3; r: number; bone: string }>, droop: number, root: THREE.Color, tip: THREE.Color) {
   for (const c of claws)
     for (const s of [1, -1]) {
       const a = v3(c.a), b = v3(c.b);

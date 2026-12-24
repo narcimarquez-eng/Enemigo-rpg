@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import type { EnemyConfig } from '../types/enemy';
+import type { RealisticV2ArchetypeId } from '../types/realisticV2';
 import type { BuiltEnemyRig } from './enemyBuilder';
+import { buildRealisticCrew } from './realisticCrew';
+import { SkillFx } from './skillFx';
+import { REALISTIC_SKILLS } from './sculptSkill';
 import { SCULPT_BONES, buildRealisticSculpt } from './realisticSculpts';
 
 const _m = new THREE.Matrix4();
@@ -12,7 +16,7 @@ const _one = new THREE.Vector3(1, 1, 1);
  * las animaciones, los sockets, los hitboxes y la exportación GLB del rig original.
  */
 export function applyRealisticSculpt(rig: BuiltEnemyRig, config: EnemyConfig, wireframe: boolean): void {
-  const sculpt = buildRealisticSculpt(config, wireframe);
+  const sculpt = buildRealisticSculpt(config, wireframe) ?? buildRealisticCrew(config, wireframe);
   if (!sculpt) return;
 
   const P = rig.parts;
@@ -21,6 +25,7 @@ export function applyRealisticSculpt(rig: BuiltEnemyRig, config: EnemyConfig, wi
     tail: P.tailGroup, tailTip: P.tailTipBone,
     arm_L: P.leftArmGroup, elbow_L: P.leftElbowGroup, arm_R: P.rightArmGroup, elbow_R: P.rightElbowGroup,
     leg_L: P.leftLegGroup, knee_L: P.leftKneeGroup, leg_R: P.rightLegGroup, knee_R: P.rightKneeGroup,
+    wing_L: P.leftWingGroup, wing_R: P.rightWingGroup,
   };
 
   // 1. Fuera el cuerpo anterior y sus adornos
@@ -46,7 +51,7 @@ export function applyRealisticSculpt(rig: BuiltEnemyRig, config: EnemyConfig, wi
   const restPos = new Map<THREE.Bone, THREE.Vector3>();
   for (const name of SCULPT_BONES) {
     const bone = boneOf[name];
-    const [x, y, z] = sculpt.joints[name];
+    const [x, y, z] = sculpt.joints[name] ?? sculpt.joints.torso; // las alas son opcionales
     _q.setFromEuler(new THREE.Euler(...(sculpt.bind[name] ?? [0, 0, 0])));
     // Un hijo sin giro propio hereda la orientación de su padre
     if (!sculpt.bind[name]) bone.parent!.getWorldQuaternion(_q);
@@ -91,6 +96,7 @@ export function applyRealisticSculpt(rig: BuiltEnemyRig, config: EnemyConfig, wi
     }
     bone.userData.bindPos = bone.position.clone();
     bone.userData.bindQuat = bone.quaternion.clone();
+    bone.userData.bindScale = bone.scale.clone(); // las alas compensan la escala del grupo dorsal
   }
   rig.exportableGroup.updateMatrixWorld(true);
 
@@ -102,10 +108,16 @@ export function applyRealisticSculpt(rig: BuiltEnemyRig, config: EnemyConfig, wi
   rig.metrics.totalVertices = verts;
   rig.sculpt = { repaint: sculpt.repaint, materials: sculpt.parts.map((p) => p.material) };
 
+  // Los efectos cuelgan fuera del grupo exportable: no entran en el GLB
+  const fx = new SkillFx(REALISTIC_SKILLS[config.archetype as RealisticV2ArchetypeId], new THREE.Vector3(hx, hy - 0.02, hz + 0.3));
+  rig.rootGroup.add(fx.group);
+  rig.skill = { fx, start: null };
+
   const baseDispose = rig.dispose;
   rig.dispose = () => {
     baseDispose();
     skeleton.dispose();
+    fx.dispose();
     for (const p of sculpt.parts) { p.geometry.dispose(); p.material.dispose(); }
     for (const t of sculpt.textures) t.dispose();
   };

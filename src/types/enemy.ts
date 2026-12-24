@@ -360,6 +360,7 @@ export type AnimationState =
   | 'stun_combo'
   | 'elemental_shot'
   | 'whirlwind_spin'
+  | 'special_skill'
   | 't_pose'
   | 'a_pose'
   | 'hit'
@@ -1212,7 +1213,7 @@ export const RACE_CATEGORY_LABELS: Record<RaceCategory, string> = {
   undead: 'No Muertos (50)',
   warcraft_legends: 'World of Warcraft (60)',
   dark_fantasy_beasts: 'Bestias Fantasía Oscura AAA 12k-18k (25)',
-  realistic_v2: 'Realistas V2 · Esculpidos (2)',
+  realistic_v2: 'Realistas V2 · Esculpidos (12)',
 };
 
 export const ARCHETYPE_PRESETS: Record<ArchetypeId, EnemyConfig> = {

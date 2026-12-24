@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { SkillFx } from './skillFx';
+import { poseSkill } from './sculptSkill';
 import {
   AnimationState,
   AuraParticleEffectId,
@@ -147,6 +149,8 @@ export interface BuiltEnemyRig {
   };
   /** Solo enemigos V2: repinta la piel esculpida cuando cambia la paleta. */
   sculpt?: { repaint: (config: EnemyConfig) => void; materials: THREE.MeshStandardMaterial[] };
+  /** Habilidad especial de los V2; `start` marca cuándo se lanzó. */
+  skill?: { fx: SkillFx; start: number | null };
   dispose: () => void;
 }
 
@@ -10057,6 +10061,7 @@ export function buildProceduralEnemy(
 
   // Bake 6 GLTF 2.0 Compliant Skeletal AnimationClips (Idle, Walk, Attack, JumpBite, Hit, Death)
   builtRig.animations = bakeEnemyAnimationClips(builtRig, tierSpec.animStepMult);
+  builtRig.metrics.clipCount = builtRig.animations.length;
   exportableGroup.animations = builtRig.animations;
   exportableGroup.userData.skeletalRig = {
     unifiedSkinnedMeshes: builtRig.skinnedMeshes.length,
@@ -10124,12 +10129,14 @@ function bakeEnemyAnimationClips(rig: BuiltEnemyRig, stepMult = 1.0): THREE.Anim
     { name: 'Hit', state: 'hit', duration: 0.75, steps: scaleSteps(16), loopSeamless: false },
     { name: 'Death', state: 'death', duration: 1.5, steps: scaleSteps(22), loopSeamless: false },
   ];
+  if (rig.skill) specs.push({ name: 'SpecialSkill', state: 'special_skill', duration: rig.skill.fx.spec.seconds, steps: scaleSteps(36), loopSeamless: false });
 
   const bones = rig.skeleton.bones;
   const clips: THREE.AnimationClip[] = [];
 
   for (const spec of specs) {
     resetRigToBindPose(rig);
+    if (rig.skill) rig.skill.start = null;
 
     // Pre-warm looping animations so damped channels settle into steady periodic motion
     if (spec.loopSeamless) {
@@ -10343,7 +10350,12 @@ export function updateEnemyAnimation(
   explodedAmount: number,
   auraParticleMode: AuraParticleEffectId = 'none'
 ) {
+  if (animState === 'special_skill' && !rig.skill) animState = 'idle';
   const t = elapsed * speedMultiplier;
+  if (rig.skill && animState !== 'special_skill' && rig.skill.start !== null) {
+    rig.skill.start = null;
+    rig.skill.fx.update(-1);
+  }
   const {
     pelvisGroup,
     torsoGroup,
@@ -10506,6 +10518,7 @@ export function updateEnemyAnimation(
     animState !== 'stun_combo' &&
     animState !== 'elemental_shot' &&
     animState !== 'whirlwind_spin' &&
+    animState !== 'special_skill' &&
     animState !== 't_pose' &&
     animState !== 'a_pose'
   ) {
@@ -10517,6 +10530,7 @@ export function updateEnemyAnimation(
   if (
     animState !== 'walk' &&
     animState !== 'whirlwind_spin' &&
+    animState !== 'special_skill' &&
     animState !== 't_pose' &&
     animState !== 'a_pose' &&
     !(animState === 'death' && rig.sculpt)
@@ -10532,6 +10546,7 @@ export function updateEnemyAnimation(
     animState !== 'stun_combo' &&
     animState !== 'elemental_shot' &&
     animState !== 'whirlwind_spin' &&
+    animState !== 'special_skill' &&
     animState !== 't_pose' &&
     animState !== 'a_pose' &&
     !(animState === 'attack' && isBowWeapon)
@@ -11749,6 +11764,7 @@ export function updateEnemyAnimation(
     pelvisGroup.rotation.x = fall(pelvisGroup.rotation.x, isQuadruped ? 0 : 1.45);
     torsoGroup.rotation.x = fall(torsoGroup.rotation.x, isQuadruped ? 0.08 : 0);
     headGroup.rotation.x = fall(headGroup.rotation.x, isQuadruped ? 0.25 : -0.55);
+    tailGroup.rotation.x = isQuadruped ? tailGroup.rotation.x : THREE.MathUtils.damp(tailGroup.rotation.x, -1.05, 14, delta);
     jawGroup.rotation.x = fall(jawGroup.rotation.x, 0.35);
     rightArmGroup.rotation.x = fall(rightArmGroup.rotation.x, isQuadruped ? -0.45 : -2.5);
     leftArmGroup.rotation.x = fall(leftArmGroup.rotation.x, isQuadruped ? 0.2 : -0.1);
@@ -12049,6 +12065,14 @@ export function updateEnemyAnimation(
       slashTrailMesh.rotation.set(0, spinAngle * 2.5, 0);
     }
     breathConeMesh.scale.setScalar(0.0001);
+  } else if (animState === 'special_skill' && rig.skill) {
+    const { fx } = rig.skill;
+    const from = (rig.skill.start ??= t);
+    const u = ((Math.max(0, t - from) / fx.spec.seconds) % 1.12); // breve respiro entre repeticiones
+    poseSkill(rig, fx.spec.pose, Math.min(1, u), isQuadruped, _pelvisAnimOffset, delta);
+    fx.update(delta >= 0.2 || u > 1 ? -1 : u); // delta grande = horneando clips
+    breathConeMesh.scale.setScalar(0.0001);
+    slashTrailMesh.scale.setScalar(0.0001);
   } else if (animState === 't_pose' || animState === 'a_pose') {
     // =========================================================================================
     // DELIVERY AAA: Clean T-Pose / A-Pose, Origin Centered at Ground Level (0,0,0)
